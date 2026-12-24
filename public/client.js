@@ -1,0 +1,1404 @@
+// public/client.js
+const socket = io();
+const CATEGORIES = ["Batter", "Wicketkeeper", "All-Rounder", "Bowler"];
+const SET11_STORAGE_KEY = "ipl_auction_set11_v1";
+
+function defaultRulesForPurse(maxPurse = 120) {
+  return [
+    { min: 0.2, max: 2.0, inc: 0.2 },
+    { min: 2.0, max: 5.0, inc: 0.25 },
+    { min: 5.0, max: Number(maxPurse) || 120, inc: 0.5 },
+  ];
+}
+
+const clientState = {
+  edition: "mega_2025",
+  username: "Player",
+  myTeamId: null,
+  selectedSquadTeamId: null,
+  playerFilter: "upcoming",
+  room: null,
+  lastBidValue: null,
+  lastLotKey: null,
+  clockOffsetMs: 0,
+  buzzerEnabled: true,
+  lastBeepSec: null,
+  audioCtx: null,
+  dragKey: null,
+  pendingSkipAction: null,
+  set11Layouts: {},
+  summaryViews: {},
+  summaryOpen: {},
+  toastHandle: null,
+  panelAnimHandle: null,
+  incrementRules: defaultRulesForPurse(120),
+};
+
+const $ = (id) => document.getElementById(id);
+const fmtCr = (n) => `₹${Number(n || 0).toFixed(2)} Cr`;
+
+function showToast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(clientState.toastHandle);
+  clientState.toastHandle = setTimeout(() => el.classList.add("hidden"), 2500);
+}
+
+function setBidLimitAlert(msg) {
+  const el = $("bid-limit-alert");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.classList.toggle("hidden", !msg);
+}
+
+function statusHTML(online) {
+  return online
+    ? `<span class="online-dot is-online">● Online</span>`
+    : `<span class="online-dot is-offline">● Offline</span>`;
+}
+
+function isHost() {
+  const room = clientState.room;
+  if (!room) return false;
+  return room.hostSocketId === socket.id || room.host === clientState.username;
+}
+
+function getDynamicIncrement(rules, price) {
+  const sorted = [...(rules || [])].sort((a, b) => a.min - b.min);
+  for (const r of sorted) {
+    if (price >= r.min && price < r.max) return r.inc;
+  }
+  return sorted.length ? sorted[sorted.length - 1].inc : 0.25;
+}
+
+function loadSet11Layouts() {
+  try {
+    return JSON.parse(localStorage.getItem(SET11_STORAGE_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function getTeamLayout(roomCode, teamId) {
+  const key = `${roomCode || "default"}:${teamId}`;
+  if (!clientState.set11Layouts[key]) {
+    const persisted = loadSet11Layouts();
+    const saved = persisted[key] || {};
+    clientState.set11Layouts[key] = {
+      xiKeys: Array.isArray(saved.xiKeys) ? [...saved.xiKeys] : Array.from({ length: 11 }, () => null),
+      subKeys: Array.isArray(saved.subKeys) ? [...saved.subKeys] : [],
+      captainKey: saved.captainKey || null,
+      viceCaptainKey: saved.viceCaptainKey || null,
+      wkKey: saved.wkKey || null,
+    };
+  }
+  return clientState.set11Layouts[key];
+}
+
+function saveTeamLayout(roomCode, teamId, layout) {
+  const key = `${roomCode || "default"}:${teamId}`;
+  clientState.set11Layouts[key] = {
+    xiKeys: [...layout.xiKeys],
+    subKeys: [...layout.subKeys],
+    captainKey: layout.captainKey || null,
+    viceCaptainKey: layout.viceCaptainKey || null,
+    wkKey: layout.wkKey || null,
+  };
+  try {
+    const persisted = loadSet11Layouts();
+    persisted[key] = clientState.set11Layouts[key];
+    localStorage.setItem(SET11_STORAGE_KEY, JSON.stringify(persisted));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getRoleBadgesHTML(layout, playerKey) {
+  if (!layout || !playerKey) return "";
+  const tags = [];
+  if (layout.captainKey === playerKey) tags.push(`<span class="role-tag role-tag-c">C</span>`);
+  if (layout.viceCaptainKey === playerKey) tags.push(`<span class="role-tag role-tag-vc">VC</span>`);
+  if (layout.wkKey === playerKey) tags.push(`<span class="role-tag role-tag-wk">WK</span>`);
+  return tags.join("");
+}
+
+function getRolePlainTags(layout, playerKey) {
+  if (!layout || !playerKey) return "";
+  const tags = [];
+  if (layout.captainKey === playerKey) tags.push("C");
+  if (layout.viceCaptainKey === playerKey) tags.push("VC");
+  if (layout.wkKey === playerKey) tags.push("WK");
+  return tags.length ? ` [${tags.join(", ")}]` : "";
+}
+
+function playAlertBeep(urgent = false) {
+  if (!clientState.buzzerEnabled) return;
+  try {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return;
+    if (!clientState.audioCtx) clientState.audioCtx = new AudioContext();
+    const ctx = clientState.audioCtx;
+    if (ctx.state === "suspended") ctx.resume();
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = urgent ? "sawtooth" : "triangle";
+    osc.frequency.value = urgent ? 960 : 740;
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.17);
+  } catch {
+    // Ignore autoplay blocks
+  }
+}
+
+$("btn-buzzer-toggle").onclick = () => {
+  clientState.buzzerEnabled = !clientState.buzzerEnabled;
+  $("btn-buzzer-toggle").textContent = clientState.buzzerEnabled ? "🔔 Buzzer: ON" : "🔕 Buzzer: OFF";
+  showToast(clientState.buzzerEnabled ? "Sub-5s alert buzzer enabled." : "Sub-5s alert buzzer muted.");
+};
+
+document.querySelectorAll(".edition-card").forEach((card) => {
+  card.onclick = () => {
+    const ed = card.dataset.edition;
+    if (ed === "draft_2025") {
+      $("edition-notice").textContent = "Mega Auction Drafting Edition 2025 is Coming Soon. Select Mega Auction 2025 to create a live room.";
+      showToast("Mega Auction Drafting Edition 2025 — Coming Soon!");
+      return;
+    }
+    clientState.edition = ed;
+    $("edition-notice").textContent = "";
+    document.querySelectorAll(".edition-card").forEach((c) => c.classList.remove("active"));
+    card.classList.add("active");
+  };
+});
+
+function renderRulesInto(containerId, inputClass) {
+  $(containerId).innerHTML = clientState.incrementRules
+    .map(
+      (r, i) => `
+      <div class="rule-row">
+        <div>
+          <label>From (₹ Cr)</label>
+          <input type="number" step="0.05" min="0" value="${r.min}" data-idx="${i}" data-field="min" class="${inputClass}" />
+        </div>
+        <div>
+          <label>To (₹ Cr)</label>
+          <input type="number" step="0.05" min="0" value="${r.max}" data-idx="${i}" data-field="max" class="${inputClass}" />
+        </div>
+        <div>
+          <label>Increment (₹ Cr)</label>
+          <input type="number" step="0.05" min="0.05" value="${r.inc}" data-idx="${i}" data-field="inc" class="${inputClass}" />
+        </div>
+        <button class="btn-danger btn-sm" type="button" onclick="removeRule(${i})">Remove</button>
+      </div>`
+    )
+    .join("");
+}
+
+window.removeRule = (idx) => {
+  if (clientState.incrementRules.length <= 1) return;
+  clientState.incrementRules.splice(idx, 1);
+  renderRulesInto("lobby-increment-rules", "lobby-rule-input");
+  renderRulesInto("increment-rules-container", "rule-input");
+};
+
+function readRulesFrom(inputClass) {
+  const inputs = [...document.querySelectorAll(`.${inputClass}`)];
+  if (!inputs.length) return clientState.incrementRules;
+  const map = new Map();
+  for (const el of inputs) {
+    const idx = Number(el.dataset.idx);
+    if (!map.has(idx)) map.set(idx, { min: 0, max: 120, inc: 0.25 });
+    map.get(idx)[el.dataset.field] = Math.max(0, Number(el.value) || 0);
+  }
+  return [...map.values()];
+}
+
+$("lobby-max-purse").addEventListener("change", () => {
+  const purse = Math.max(20, Math.min(250, Number($("lobby-max-purse").value) || 120));
+  $("lobby-max-purse").value = purse;
+  clientState.incrementRules = readRulesFrom("lobby-rule-input");
+  if (clientState.incrementRules.length) {
+    clientState.incrementRules[clientState.incrementRules.length - 1].max = purse;
+  }
+  renderRulesInto("lobby-increment-rules", "lobby-rule-input");
+});
+
+function showView(viewId) {
+  ["view-lobby", "view-waiting", "view-auction", "view-summary"].forEach((id) => {
+    $(id).classList.toggle("hidden", id !== viewId);
+  });
+}
+
+setInterval(() => {
+  if (!socket.connected) return;
+  const now = performance.now();
+  socket.emit("ping:check", now, (sentAt) => {
+    const ms = Math.max(1, Math.round(performance.now() - sentAt));
+    const el = $("ping-indicator");
+    el.textContent = `● ${ms} ms`;
+    el.style.color = ms < 60 ? "var(--success)" : "var(--warning)";
+  });
+}, 2500);
+
+socket.on("error:msg", (msg) => {
+  $("btn-start-game").disabled = false;
+  showToast(msg);
+});
+
+socket.on("bid:alert", (msg) => setBidLimitAlert(msg));
+
+socket.on("lobby:rooms", (rooms) => {
+  const el = $("public-rooms-list");
+  if (!rooms || !rooms.length) {
+    el.innerHTML = `<p class="muted">No open public rooms right now. Create one above.</p>`;
+    return;
+  }
+  el.innerHTML = rooms
+    .map(
+      (r) => `
+      <div class="list-item">
+        <div><strong>#${r.code}</strong> <span class="muted">• ${r.edition || "Mega Auction 2025"} • Host: ${r.host} • ${r.joined}/10 teams • ${r.phase}</span></div>
+        <button class="btn-primary btn-sm" onclick="joinRoomByCode('${r.code}')">Join</button>
+      </div>`
+    )
+    .join("");
+});
+
+window.joinRoomByCode = (code) => {
+  const username = $("input-username").value.trim() || "Player";
+  clientState.username = username;
+  socket.emit("room:join", { code, username });
+};
+
+$("btn-lobby-add-rule").onclick = () => {
+  clientState.incrementRules = readRulesFrom("lobby-rule-input");
+  const last = clientState.incrementRules[clientState.incrementRules.length - 1];
+  const start = last ? last.max : 0;
+  clientState.incrementRules.push({ min: start, max: start + 5, inc: 0.5 });
+  renderRulesInto("lobby-increment-rules", "lobby-rule-input");
+};
+
+$("btn-create-room").onclick = () => {
+  if (clientState.edition !== "mega_2025") {
+    return showToast("Mega Auction Drafting Edition 2025 is Coming Soon.");
+  }
+  const username = $("input-username").value.trim() || "Host";
+  clientState.username = username;
+  clientState.incrementRules = readRulesFrom("lobby-rule-input");
+  const maxSquad = Math.max(11, Math.min(25, Number($("lobby-max-squad").value) || 25));
+  const maxOverseas = Math.max(1, Math.min(8, Number($("lobby-max-os").value) || 8));
+  const maxPurse = Math.max(20, Math.min(250, Number($("lobby-max-purse").value) || 120));
+  const bidTime = Math.max(5, Math.min(25, Number($("lobby-bid-time").value) || 15));
+
+  $("lobby-max-squad").value = maxSquad;
+  $("lobby-max-os").value = maxOverseas;
+  $("lobby-max-purse").value = maxPurse;
+  $("lobby-bid-time").value = bidTime;
+
+  socket.emit("room:create", {
+    edition: clientState.edition,
+    username,
+    roomType: $("select-room-type").value,
+    maxSquad,
+    maxOverseas,
+    maxPurse,
+    bidTime,
+    incrementRules: clientState.incrementRules,
+  });
+};
+
+$("btn-join-room").onclick = () => {
+  const code = $("input-join-code").value.trim().toUpperCase();
+  if (!code) return showToast("Enter a room code first.");
+  window.joinRoomByCode(code);
+};
+
+$("btn-copy-link").onclick = () => {
+  navigator.clipboard?.writeText($("invite-link-input").value);
+  showToast("Invite link copied to clipboard!");
+};
+
+$("btn-back-lobby").onclick = () => socket.emit("room:leave");
+
+socket.on("room:left", () => {
+  clientState.room = null;
+  clientState.myTeamId = null;
+  clientState.lastLotKey = null;
+  setBidLimitAlert("");
+  $("panel-lot-anim")?.classList.add("hidden");
+  $("bid-bar-wrap")?.classList.remove("lot-resolved");
+  showView("view-lobby");
+});
+
+socket.on("room:joined", ({ code, teamId }) => {
+  clientState.myTeamId = teamId || null;
+  const url = new URL(location.href);
+  url.searchParams.set("room", code);
+  history.replaceState(null, "", url.toString());
+});
+
+socket.on("team:claimed", ({ teamId }) => {
+  clientState.myTeamId = teamId;
+  showToast(`Joined as ${teamId}!`);
+});
+
+/* In-panel SOLD / UNSOLD stamp animation inside #bid-bar-wrap */
+socket.on("auction:gavel", ({ isSold, title, detail, color }) => {
+  clientState.lastBeepSec = null;
+  const wrap = $("bid-bar-wrap");
+  const overlay = $("panel-lot-anim");
+  const stamp = $("panel-lot-stamp");
+  const sub = $("panel-lot-sub");
+  if (!wrap || !overlay || !stamp || !sub) return;
+
+  const stampColor = isSold ? color || "#facc15" : "#ef4444";
+  overlay.style.setProperty("--stamp-color", stampColor);
+
+  stamp.style.animation = "none";
+  sub.style.animation = "none";
+  void stamp.offsetWidth;
+  stamp.style.animation = "";
+  sub.style.animation = "";
+
+  stamp.textContent = title;
+  sub.textContent = detail;
+
+  wrap.classList.add("lot-resolved");
+  overlay.classList.remove("hidden");
+
+  clearTimeout(clientState.panelAnimHandle);
+  clientState.panelAnimHandle = setTimeout(() => {
+    overlay.classList.add("hidden");
+    wrap.classList.remove("lot-resolved");
+  }, 1550);
+});
+
+socket.on("auction:tick", ({ timeLeft, timerEndsAt, paused }) => {
+  if (!clientState.room) return;
+  clientState.room.timeLeft = timeLeft;
+  clientState.room.timerEndsAt = timerEndsAt;
+  clientState.room.paused = paused;
+});
+
+socket.on("room:state", (room) => {
+  clientState.room = room;
+  clientState.incrementRules = room.incrementRules || clientState.incrementRules;
+
+  const mine = room.teams.find((t) => t.owner === clientState.username && t.online);
+  if (mine) clientState.myTeamId = mine.id;
+
+  if (room.phase === "WAITING") {
+    showView("view-waiting");
+    renderWaiting(room);
+  } else if (room.phase === "LIVE") {
+    showView("view-auction");
+    renderAuction(room);
+  } else if (room.phase === "ENDED") {
+    showView("view-summary");
+    renderSummary(room);
+  }
+});
+
+function renderTimerFrame() {
+  const room = clientState.room;
+  if (!room || room.phase !== "LIVE") {
+    requestAnimationFrame(renderTimerFrame);
+    return;
+  }
+
+  const durationMs = Math.max(1000, room.timerDurationMs || room.bidTime * 1000 || 15000);
+  let remainingMs;
+
+  if (room.paused || !room.timerEndsAt) {
+    remainingMs = Math.max(0, (room.timeLeft || 0) * 1000);
+  } else {
+    const serverNow = Date.now() + clientState.clockOffsetMs;
+    remainingMs = Math.max(0, room.timerEndsAt - serverNow);
+  }
+
+  const pct = Math.max(0, Math.min(1, remainingMs / durationMs));
+  const secs = (remainingMs / 1000).toFixed(1);
+  const wholeSec = Math.ceil(remainingMs / 1000);
+
+  if (!room.paused && remainingMs > 0 && remainingMs < 5000 && wholeSec !== clientState.lastBeepSec) {
+    clientState.lastBeepSec = wholeSec;
+    playAlertBeep(wholeSec <= 2);
+  }
+
+  const pill = $("timer-display");
+  pill.textContent = room.paused ? `Paused (${secs}s)` : `${secs}s`;
+  pill.classList.toggle("timer-danger", remainingMs <= 5000 && !room.paused);
+
+  const fill = $("timer-fill");
+  fill.style.transform = `scaleX(${pct})`;
+  if (pct > 0.5) fill.style.backgroundColor = "#22c55e";
+  else if (pct > 0.25) fill.style.backgroundColor = "#f59e0b";
+  else fill.style.backgroundColor = "#ef4444";
+
+  requestAnimationFrame(renderTimerFrame);
+}
+requestAnimationFrame(renderTimerFrame);
+
+function renderWaiting(room) {
+  $("room-title").textContent = `Room #${room.code}`;
+  $("room-meta").textContent = `${room.edition || "Mega Auction 2025"} • ${room.roomType === "public" ? "Public" : "Private"} • Purse: ₹${room.maxPurse}Cr • Max Squad: ${room.maxSquad} • Max OS: ${room.maxOverseas} • Timer: ${room.bidTime}s`;
+  $("invite-link-input").value = `${location.origin}${location.pathname}?room=${room.code}`;
+
+  const joinedCount = room.teams.filter((t) => t.owner).length;
+  $("joined-count-badge").textContent = `${joinedCount} / 10 Teams Joined`;
+
+  $("waiting-teams-grid").innerHTML = room.teams
+    .map((t) => {
+      const isMine = t.id === clientState.myTeamId;
+      const cls = `team-tile ${isMine ? "selected" : ""} ${t.owner && !isMine ? "taken" : ""}`;
+      return `
+        <div class="${cls}" onclick="claimTeam('${t.id}')">
+          <div class="team-code">
+            <span class="row" style="gap:6px;"><span class="dot" style="background:${t.color};color:${t.color}"></span>${t.id}</span>
+            ${t.owner ? statusHTML(t.online) : ""}
+          </div>
+          <div class="muted" style="font-size:0.78rem; margin-top:4px;">${t.owner ? `Taken: ${t.owner}` : "Available"}</div>
+        </div>`;
+    })
+    .join("");
+
+  const host = isHost();
+  $("btn-start-game").classList.toggle("hidden", !host);
+  $("btn-start-game").disabled = !host;
+}
+
+window.claimTeam = (teamId) => {
+  const username = $("input-username").value.trim() || clientState.username || "Manager";
+  clientState.username = username;
+  socket.emit("team:claim", { teamId, username });
+};
+
+function requestAuctionStart() {
+  $("btn-start-game").disabled = true;
+  socket.emit("auction:start", (res) => {
+    if (res && res.ok === false) {
+      $("btn-start-game").disabled = false;
+      showToast(res.error || "Unable to start auction.");
+    }
+  });
+}
+
+$("btn-start-game").onclick = () => {
+  const room = clientState.room;
+  if (!room) return showToast("Room state not ready yet.");
+  if (!isHost()) return showToast("Only the room host can start the auction.");
+  if (!clientState.myTeamId) return showToast("Please pick a team first!");
+  const joinedCount = room.teams.filter((t) => t.owner).length;
+  if (joinedCount < 10) {
+    $("modal-warning-text").textContent = `Only ${joinedCount} teams joined. Are you sure you want to start the game?`;
+    $("modal-warning").classList.remove("hidden");
+  } else {
+    requestAuctionStart();
+  }
+};
+
+$("btn-cancel-start").onclick = () => $("modal-warning").classList.add("hidden");
+$("btn-confirm-start").onclick = () => {
+  $("modal-warning").classList.add("hidden");
+  requestAuctionStart();
+};
+
+$("btn-top-skip-player").onclick = () => {
+  if (!isHost() || !clientState.room?.currentPlayer) return;
+  clientState.pendingSkipAction = "player";
+  $("skip-modal-title").textContent = "Skip Current Player?";
+  $("skip-modal-text").textContent = `Are you sure you want to skip ${clientState.room.currentPlayer.name}? They will be marked unsold.`;
+  $("modal-skip-confirm").classList.remove("hidden");
+};
+
+$("btn-top-skip-set").onclick = () => {
+  if (!isHost() || !clientState.room?.currentPlayer) return;
+  clientState.pendingSkipAction = "set";
+  $("skip-modal-title").textContent = "Skip Current Set?";
+  $("skip-modal-text").textContent = `Are you sure you want to skip all remaining players in "${clientState.room.currentPlayer.set}"?`;
+  $("modal-skip-confirm").classList.remove("hidden");
+};
+
+$("btn-cancel-skip").onclick = () => {
+  clientState.pendingSkipAction = null;
+  $("modal-skip-confirm").classList.add("hidden");
+};
+
+$("btn-confirm-skip").onclick = () => {
+  const action = clientState.pendingSkipAction;
+  clientState.pendingSkipAction = null;
+  $("modal-skip-confirm").classList.add("hidden");
+  if (action === "player") socket.emit("auction:skipPlayer");
+  if (action === "set") socket.emit("auction:skipSet");
+};
+
+function renderAnalytics(room, p, myTeam) {
+  const targetBid = room.highestTeamId === myTeam?.id ? room.currentBid : room.nextBid;
+
+  if (!myTeam) {
+    $("an-my-label").textContent = "Your Current Purse";
+    $("an-my-purse").textContent = "—";
+    $("an-my-slots").textContent = "Spectator mode";
+    $("an-after-box").className = "analytic-box";
+    $("an-after-buy").textContent = "—";
+    $("an-after-note").textContent = "Claim a team to calculate";
+  } else {
+    const osCount = myTeam.squad.filter((pl) => pl.nationality === "Overseas").length;
+    const afterBuy = +(myTeam.purse - targetBid).toFixed(2);
+    const canAfford = myTeam.purse >= room.nextBid;
+
+    $("an-my-label").textContent = `Your Current Purse (${myTeam.id})`;
+    $("an-my-purse").textContent = fmtCr(myTeam.purse);
+    $("an-my-slots").textContent = `Squad: ${myTeam.squad.length}/${room.maxSquad} • OS: ${osCount}/${room.maxOverseas}`;
+
+    const afterBox = $("an-after-box");
+    if (room.highestTeamId === myTeam.id) {
+      afterBox.className = "analytic-box highlight-ok";
+      $("an-after-buy").textContent = fmtCr(afterBuy);
+      $("an-after-note").textContent = `Leading at ${fmtCr(room.currentBid)}`;
+    } else if (canAfford) {
+      afterBox.className = "analytic-box highlight-ok";
+      $("an-after-buy").textContent = fmtCr(afterBuy);
+      $("an-after-note").textContent = `If you win at ${fmtCr(room.nextBid)}`;
+    } else {
+      afterBox.className = "analytic-box highlight-warn";
+      $("an-after-buy").textContent = "Insufficient";
+      $("an-after-note").textContent = `Short by ${fmtCr(room.nextBid - myTeam.purse)}`;
+    }
+  }
+
+  const opp =
+    room.highestTeamId && room.highestTeamId !== myTeam?.id
+      ? room.teams.find((t) => t.id === room.highestTeamId)
+      : null;
+
+  if (opp) {
+    const oppOs = opp.squad.filter((pl) => pl.nationality === "Overseas").length;
+    const ownerTag = opp.owner ? ` • ${opp.owner}` : "";
+    $("an-opp-label").textContent = `Opponent Current Purse (${opp.id}${ownerTag})`;
+    $("an-opp-purse").textContent = fmtCr(opp.purse);
+    $("an-opp-sub").textContent = `Players: ${opp.squad.length}/${room.maxSquad} • OS: ${oppOs}/${room.maxOverseas}`;
+  } else if (room.highestTeamId === myTeam?.id) {
+    $("an-opp-label").textContent = "Opponent Current Purse";
+    $("an-opp-purse").textContent = "You lead";
+    $("an-opp-sub").textContent = "Awaiting opponent counter-bid";
+  } else {
+    $("an-opp-label").textContent = "Opponent Current Purse";
+    $("an-opp-purse").textContent = "—";
+    $("an-opp-sub").textContent = `Players: —/${room.maxSquad} • OS: —/${room.maxOverseas}`;
+  }
+}
+
+function renderAuction(room) {
+  const host = isHost();
+  $("btn-top-skip-player").classList.toggle("hidden", !host);
+  $("btn-top-skip-set").classList.toggle("hidden", !host);
+  $("btn-top-pause").classList.toggle("hidden", !host);
+  $("btn-top-end").classList.toggle("hidden", !host);
+  $("btn-top-pause").textContent = room.paused ? "Resume Auction" : "Pause Auction";
+
+  const p = room.currentPlayer;
+  const lotKey = p ? `${p.key}-${room.currentIndex}` : null;
+  if (lotKey !== clientState.lastLotKey) {
+    clientState.lastLotKey = lotKey;
+    setBidLimitAlert("");
+  }
+
+  if (p) {
+    $("stage-set").textContent = p.set;
+    $("stage-num").textContent = `${room.currentIndex + 1} / ${room.totalPlayers}`;
+    $("stage-name").textContent = p.name;
+    $("stage-country-age").textContent = `(${p.country} • Age: ${p.age})`;
+    $("stage-nat").textContent = p.nationality;
+    $("stage-nat").className = `badge ${p.nationality === "IND" ? "badge-ind" : "badge-os"}`;
+    $("stage-role").textContent = p.role;
+    $("stage-base").textContent = fmtCr(p.basePrice);
+  }
+
+  const inc = getDynamicIncrement(room.incrementRules, room.currentBid);
+  $("next-inc-label").textContent = room.highestTeamId ? `+${fmtCr(inc)}` : "Base Price";
+
+  const myTeam = room.teams.find((t) => t.id === clientState.myTeamId);
+  const osCount = myTeam ? myTeam.squad.filter((pl) => pl.nationality === "Overseas").length : 0;
+  const squadCap = Math.min(room.maxSquad, 25);
+  const osCap = Math.min(room.maxOverseas, 8);
+  const blockedByOS = p && myTeam && p.nationality === "Overseas" && osCount >= osCap;
+  const blockedBySquad = myTeam && myTeam.squad.length >= squadCap;
+  const insufficientPurse = myTeam && myTeam.purse < room.nextBid;
+
+  let limitMsg = "";
+  if (myTeam) {
+    if (blockedBySquad) {
+      limitMsg = `Max players picked (${squadCap}/${squadCap} squad limit reached).`;
+    } else if (blockedByOS) {
+      limitMsg = `Max players picked (${osCap}/${osCap} overseas limit reached).`;
+    } else if (insufficientPurse) {
+      limitMsg = `Insufficient purse (${fmtCr(myTeam.purse)} left).`;
+    }
+  }
+  setBidLimitAlert(limitMsg);
+
+  $("btn-bid").textContent = `BID ${fmtCr(room.nextBid)}`;
+  $("btn-bid").disabled =
+    !myTeam ||
+    room.paused ||
+    insufficientPurse ||
+    room.highestTeamId === myTeam.id ||
+    blockedByOS ||
+    blockedBySquad;
+  $("my-team-label").textContent = myTeam ? `${myTeam.id} (${clientState.username})` : "Spectator";
+
+  const priceEl = $("current-bid-price");
+  priceEl.textContent = fmtCr(room.currentBid);
+  if (clientState.lastBidValue !== null && clientState.lastBidValue !== room.currentBid) {
+    clientState.lastBeepSec = null;
+    priceEl.classList.remove("pop");
+    void priceEl.offsetWidth;
+    priceEl.classList.add("pop");
+  }
+  clientState.lastBidValue = room.currentBid;
+
+  if (room.highestTeamId) {
+    const ht = room.teams.find((t) => t.id === room.highestTeamId);
+    const glow = ht?.color || "#38bdf8";
+    document.documentElement.style.setProperty("--team-glow", glow);
+    const ownerLabel = ht?.owner ? ` <span class="muted" style="font-size:0.82rem;font-weight:600;">(${ht.owner})</span>` : "";
+    $("current-bid-team").innerHTML = ht ? `${ht.id}${ownerLabel} ${statusHTML(ht.online)}` : room.highestTeamId;
+  } else {
+    document.documentElement.style.setProperty("--team-glow", "#38bdf8");
+    $("current-bid-team").textContent = "No bids yet";
+  }
+
+  renderAnalytics(room, p, myTeam);
+  renderAuctionTeams(room);
+  renderActivities(room);
+  renderSet11(room);
+  renderSettings(room);
+  renderPlayersModal(room);
+}
+
+$("btn-bid").onclick = () => socket.emit("bid:place");
+$("btn-top-pause").onclick = () => socket.emit("auction:pause");
+$("btn-top-end").onclick = () => {
+  if (confirm("Are you sure you want to end the auction now?")) socket.emit("auction:end");
+};
+$("btn-back-lobby-summary").onclick = () => socket.emit("room:leave");
+
+function renderAuctionTeams(room) {
+  $("auction-teams-grid").innerHTML = room.teams
+    .map((t) => {
+      const ownerText = t.owner
+        ? `<span class="muted" style="font-size:0.74rem;font-weight:600;">(${t.owner})</span>`
+        : "";
+      return `
+      <div class="team-tile" style="border-top: 3px solid ${t.color};" onclick="viewSquad('${t.id}')">
+        <div class="team-code">
+          <span class="row" style="gap:6px;flex-wrap:wrap;"><span class="dot" style="background:${t.color};color:${t.color}"></span>${t.id} ${ownerText}</span>
+          ${statusHTML(t.online)}
+        </div>
+        <div class="muted mono" style="font-size:0.76rem; margin-top:4px;">${fmtCr(t.purse)} • ${t.squad.length}/${room.maxSquad}</div>
+      </div>`;
+    })
+    .join("");
+
+  if (clientState.selectedSquadTeamId) window.viewSquad(clientState.selectedSquadTeamId);
+}
+
+window.viewSquad = (teamId) => {
+  const room = clientState.room;
+  if (!room) return;
+  clientState.selectedSquadTeamId = teamId;
+  const t = room.teams.find((x) => x.id === teamId);
+  if (!t) return;
+  ensureSquadSlots(t);
+  const layout = getTeamLayout(room.code, t.id);
+  const osCount = t.squad.filter((p) => p.nationality === "Overseas").length;
+  const ownerTag = t.owner ? ` • ${t.owner}` : "";
+  $("squad-view-title").textContent = `${t.name} (${t.id}${ownerTag}) — Purse: ${fmtCr(t.purse)} • OS: ${osCount}/${room.maxOverseas}`;
+  if (!t.squad.length) {
+    $("squad-view-list").innerHTML = '<span class="muted">No players bought yet.</span>';
+    return;
+  }
+  let html = "";
+  CATEGORIES.forEach((cat) => {
+    const group = t.squad.filter((p) => p.role === cat);
+    if (!group.length) return;
+    html += `<div class="category-header">${cat}s (${group.length})</div>`;
+    html += group
+      .map(
+        (p) => `
+        <div class="list-item">
+          <span><strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)} <span class="muted">• ${p.country}, ${p.age}y</span></span>
+          <strong class="mono" style="color:var(--gold);">${fmtCr(p.price)}</strong>
+        </div>`
+      )
+      .join("");
+  });
+  $("squad-view-list").innerHTML = html;
+};
+
+function renderActivities(room) {
+  $("activity-feed").innerHTML = (room.activities || [])
+    .map((line) => `<div class="feed-line">${line}</div>`)
+    .join("");
+}
+
+$("btn-send-chat").onclick = () => {
+  const input = $("chat-input");
+  const msg = input.value.trim();
+  if (!msg) return;
+  socket.emit("chat:send", msg);
+  input.value = "";
+};
+
+function ensureSquadSlots(team) {
+  const squad = team.squad || [];
+  const roomCode = clientState.room?.code;
+  const layout = getTeamLayout(roomCode, team.id);
+
+  squad.forEach((p, idx) => {
+    if (!p.key) p.key = p.id || `${p.name}-${idx}`;
+  });
+
+  const byKey = new Map(squad.map((p) => [p.key, p]));
+  const used = new Set();
+
+  const xiSlots = Array.from({ length: 11 }, (_, i) => {
+    const k = layout.xiKeys[i];
+    if (k && byKey.has(k) && !used.has(k)) {
+      used.add(k);
+      return byKey.get(k);
+    }
+    return null;
+  });
+
+  const subSlots = [];
+  for (const k of layout.subKeys) {
+    if (k && byKey.has(k) && !used.has(k)) {
+      used.add(k);
+      subSlots.push(byKey.get(k));
+    }
+  }
+
+  for (const p of squad) {
+    if (used.has(p.key)) continue;
+    const emptyIdx = xiSlots.findIndex((slot) => slot === null);
+    if (emptyIdx !== -1) {
+      xiSlots[emptyIdx] = p;
+    } else {
+      subSlots.push(p);
+    }
+    used.add(p.key);
+  }
+
+  const captainKey = layout.captainKey && byKey.has(layout.captainKey) ? layout.captainKey : null;
+  const viceCaptainKey = layout.viceCaptainKey && byKey.has(layout.viceCaptainKey) ? layout.viceCaptainKey : null;
+  const wkKey = layout.wkKey && byKey.has(layout.wkKey) ? layout.wkKey : null;
+
+  team.xiSlots = xiSlots;
+  team.subSlots = subSlots;
+  team.roles = { captainKey, viceCaptainKey, wkKey };
+  saveTeamLayout(roomCode, team.id, {
+    xiKeys: xiSlots.map((p) => (p ? p.key : null)),
+    subKeys: subSlots.map((p) => p.key),
+    captainKey,
+    viceCaptainKey,
+    wkKey,
+  });
+}
+
+window.toggleTeamRole = (teamId, playerKey, roleType) => {
+  const room = clientState.room;
+  const team = room?.teams.find((t) => t.id === teamId);
+  if (!team) return;
+  ensureSquadSlots(team);
+
+  const field = roleType === "C" ? "captainKey" : roleType === "VC" ? "viceCaptainKey" : "wkKey";
+  const next = team.roles[field] === playerKey ? null : playerKey;
+
+  if (next && roleType === "C" && team.roles.viceCaptainKey === next) {
+    team.roles.viceCaptainKey = null;
+  }
+  if (next && roleType === "VC" && team.roles.captainKey === next) {
+    team.roles.captainKey = null;
+  }
+
+  team.roles[field] = next;
+  saveTeamLayout(room.code, team.id, {
+    xiKeys: team.xiSlots.map((p) => (p ? p.key : null)),
+    subKeys: team.subSlots.map((p) => p.key),
+    ...team.roles,
+  });
+  renderSet11(room);
+};
+
+function renderRoleButtonsHTML(teamId, layout, playerKey) {
+  const isC = layout.captainKey === playerKey;
+  const isVC = layout.viceCaptainKey === playerKey;
+  const isWK = layout.wkKey === playerKey;
+  return `
+    <div class="xi-actions" onmousedown="event.stopPropagation()">
+      <button type="button" class="role-pill-btn ${isC ? "active-c" : ""}" onclick="toggleTeamRole('${teamId}','${playerKey}','C')" title="Captain">C</button>
+      <button type="button" class="role-pill-btn ${isVC ? "active-vc" : ""}" onclick="toggleTeamRole('${teamId}','${playerKey}','VC')" title="Vice-Captain">VC</button>
+      <button type="button" class="role-pill-btn ${isWK ? "active-wk" : ""}" onclick="toggleTeamRole('${teamId}','${playerKey}','WK')" title="Wicketkeeper">WK</button>
+    </div>`;
+}
+
+function renderSet11(room) {
+  const team = room.teams.find((t) => t.id === clientState.myTeamId);
+  if (!team) {
+    $("xi-team-badge").textContent = "Spectator";
+    $("btn-download-xi-pdf").disabled = true;
+    $("set11-container").innerHTML = '<p class="muted">Claim a team to manage your Playing 11.</p>';
+    return;
+  }
+
+  $("xi-team-badge").textContent = team.id;
+  $("btn-download-xi-pdf").disabled = false;
+  ensureSquadSlots(team);
+  const layout = getTeamLayout(room.code, team.id);
+
+  const filledCount = team.xiSlots.filter(Boolean).length;
+  let html = `<div class="category-header">Playing XI Positions 1–11 (${filledCount} / 11 filled)</div>`;
+
+  for (let i = 0; i < 11; i++) {
+    const p = team.xiSlots[i];
+    if (p) {
+      html += `
+        <div class="xi-slot" draggable="true" data-key="${p.key}" data-zone="xi" data-pos="${i}">
+          <div class="row">
+            <span class="xi-pos mono">${i + 1}</span>
+            <div>
+              <strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)}
+              <div class="muted" style="font-size:0.75rem;">${p.role} • ${p.nationality === "Overseas" ? "Overseas ✈" : "Indian"}</div>
+            </div>
+          </div>
+          ${renderRoleButtonsHTML(team.id, layout, p.key)}
+        </div>`;
+    } else {
+      html += `
+        <div class="xi-slot empty" data-zone="xi" data-pos="${i}">
+          <div class="row">
+            <span class="xi-pos mono">${i + 1}</span>
+            <span class="muted">Empty — drop a player here</span>
+          </div>
+        </div>`;
+    }
+  }
+
+  html += `<div class="category-header" data-drop-zone="sub">Substitutes (${team.subSlots.length}) — Drag players to substitutes</div>`;
+  html += `<div id="set11-subs-zone" data-zone="sub" style="min-height: 54px; padding: 6px; border: 1px dashed var(--border); border-radius: 10px;">`;
+
+  if (!team.subSlots.length) {
+    html += `<div class="muted" style="padding: 8px; text-align: center;">No substitutes yet — drag any player here.</div>`;
+  } else {
+    team.subSlots.forEach((p, idx) => {
+      html += `
+        <div class="xi-slot" draggable="true" data-key="${p.key}" data-zone="sub" data-pos="${idx}">
+          <div class="row">
+            <span class="xi-pos mono" style="color:var(--muted);">S${idx + 1}</span>
+            <div>
+              <strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)}
+              <div class="muted" style="font-size:0.75rem;">${p.role} • ${p.nationality === "Overseas" ? "Overseas ✈" : "Indian"}</div>
+            </div>
+          </div>
+          ${renderRoleButtonsHTML(team.id, layout, p.key)}
+        </div>`;
+    });
+  }
+  html += `</div>`;
+
+  $("set11-container").innerHTML = html;
+  bindSet11DragAndDrop(team);
+}
+
+$("btn-download-xi-pdf").onclick = () => {
+  const room = clientState.room;
+  const team = room?.teams.find((t) => t.id === clientState.myTeamId);
+  if (!team) return showToast("Claim a team first to download your Playing 11.");
+
+  ensureSquadSlots(team);
+  const layout = getTeamLayout(room.code, team.id);
+  const userName = team.owner || clientState.username || "Player";
+  const totalSpent = +(team.squad || []).reduce((sum, p) => sum + Number(p.price || 0), 0).toFixed(2);
+  const amountLeft = +Number(team.purse || 0).toFixed(2);
+  const slotsFilled = team.xiSlots.filter(Boolean).length;
+
+  const jsPDF = window.jspdf?.jsPDF;
+  if (jsPDF) {
+    const doc = new jsPDF({ unit: "pt", format: "a4" });
+    let y = 52;
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(18);
+    doc.text(`${team.name}  -  Playing XI`, 40, y);
+    y += 20;
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(12);
+    doc.text(`By - ${userName}`, 40, y);
+    y += 26;
+
+    for (let i = 0; i < 11; i++) {
+      const p = team.xiSlots[i];
+      const line = p
+        ? `${i + 1}. ${p.name} (${p.nationality === "Overseas" ? "Overseas [✈]" : "Indian"})${getRolePlainTags(layout, p.key)}`
+        : `${i + 1}. Empty Slot`;
+      doc.text(line, 44, y);
+      y += 20;
+    }
+
+    y += 12;
+    doc.setFont("helvetica", "bold");
+    doc.text("Substitue:", 40, y);
+    y += 18;
+
+    doc.setFont("helvetica", "normal");
+    if (!team.subSlots.length) {
+      doc.text("None", 48, y);
+      y += 20;
+    } else {
+      team.subSlots.forEach((p) => {
+        if (y > 760) {
+          doc.addPage();
+          y = 50;
+        }
+        const natTag = p.nationality === "Overseas" ? "Overseas [✈]" : "Indian";
+        doc.text(`- ${p.name} (${natTag})${getRolePlainTags(layout, p.key)}`, 48, y);
+        y += 19;
+      });
+    }
+
+    y += 16;
+    doc.setFont("helvetica", "bold");
+    doc.text(`Total Amount Spent: ₹${totalSpent.toFixed(2)} Cr`, 40, y);
+    y += 18;
+    doc.text(`Amount Left: ₹${amountLeft.toFixed(2)} Cr`, 40, y);
+    y += 18;
+    doc.text(`Slots Filled: ${slotsFilled} / 11`, 40, y);
+
+    doc.save(`${team.id}-Playing-XI-${room.code}.pdf`);
+    showToast(`Downloaded ${team.id}-Playing-XI-${room.code}.pdf`);
+    return;
+  }
+
+  const w = window.open("", "_blank");
+  if (!w) return showToast("Pop-up blocked. Allow pop-ups to export PDF.");
+  const xiRows = team.xiSlots
+    .map((p, i) => {
+      if (!p) return `<li>${i + 1}. Empty Slot</li>`;
+      const nat = p.nationality === "Overseas" ? "Overseas ✈" : "Indian";
+      return `<li>${i + 1}. ${p.name} (${nat})${getRolePlainTags(layout, p.key)}</li>`;
+    })
+    .join("");
+  const subRows = team.subSlots.length
+    ? team.subSlots
+        .map((p) => `<li>${p.name} (${p.nationality === "Overseas" ? "Overseas ✈" : "Indian"})${getRolePlainTags(layout, p.key)}</li>`)
+        .join("")
+    : "<li>None</li>";
+
+  w.document.write(`
+    <html><head><title>${team.name} - Playing XI</title></head><body style="font-family:sans-serif;padding:24px;">
+      <h2>${team.name}  -  Playing XI</h2>
+      <p>By - ${userName}</p>
+      <ol style="list-style:none;padding-left:0;">${xiRows}</ol>
+      <h3>Substitue:</h3>
+      <ul>${subRows}</ul>
+      <p><strong>Total Amount Spent:</strong> ${fmtCr(totalSpent)}<br>
+      <strong>Amount Left:</strong> ${fmtCr(amountLeft)}<br>
+      <strong>Slots Filled:</strong> ${slotsFilled} / 11</p>
+      <script>window.print();<\/script>
+    </body></html>
+  `);
+  w.document.close();
+};
+
+function movePlayerSlot(team, sourceKey, targetZone, targetPos) {
+  ensureSquadSlots(team);
+  if (!sourceKey) return;
+
+  let moving = null;
+  for (let i = 0; i < 11; i++) {
+    if (team.xiSlots[i]?.key === sourceKey) {
+      moving = team.xiSlots[i];
+      team.xiSlots[i] = null;
+      break;
+    }
+  }
+  if (!moving) {
+    const subIdx = team.subSlots.findIndex((p) => p.key === sourceKey);
+    if (subIdx !== -1) {
+      moving = team.subSlots.splice(subIdx, 1)[0];
+    }
+  }
+  if (!moving) return;
+
+  if (targetZone === "sub") {
+    const insertAt = Math.max(0, Math.min(team.subSlots.length, Number(targetPos) ?? team.subSlots.length));
+    team.subSlots.splice(insertAt, 0, moving);
+  } else {
+    const pos = Math.max(0, Math.min(10, Number(targetPos) || 0));
+    const existing = team.xiSlots[pos];
+    team.xiSlots[pos] = moving;
+    if (existing && existing.key !== moving.key) {
+      const openSlot = team.xiSlots.findIndex((slot) => slot === null);
+      if (openSlot !== -1) {
+        team.xiSlots[openSlot] = existing;
+      } else {
+        team.subSlots.unshift(existing);
+      }
+    }
+  }
+
+  const roomCode = clientState.room?.code;
+  saveTeamLayout(roomCode, team.id, {
+    xiKeys: team.xiSlots.map((p) => (p ? p.key : null)),
+    subKeys: team.subSlots.map((p) => p.key),
+    ...team.roles,
+  });
+
+  renderSet11(clientState.room);
+}
+
+function bindSet11DragAndDrop(team) {
+  const draggables = [...document.querySelectorAll('#set11-container .xi-slot[draggable="true"]')];
+  draggables.forEach((el) => {
+    const key = el.dataset.key;
+    el.addEventListener("dragstart", (e) => {
+      clientState.dragKey = key;
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", key);
+      }
+      el.classList.add("dragging");
+    });
+    el.addEventListener("dragend", () => {
+      clientState.dragKey = null;
+      el.classList.remove("dragging");
+      document.querySelectorAll(".drag-over").forEach((node) => node.classList.remove("drag-over"));
+    });
+  });
+
+  const xiTargets = [...document.querySelectorAll('#set11-container .xi-slot[data-zone="xi"]')];
+  xiTargets.forEach((target) => {
+    target.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      target.classList.add("drag-over");
+    });
+    target.addEventListener("dragleave", () => target.classList.remove("drag-over"));
+    target.addEventListener("drop", (e) => {
+      e.preventDefault();
+      target.classList.remove("drag-over");
+      const sourceKey = e.dataTransfer?.getData("text/plain") || clientState.dragKey;
+      movePlayerSlot(team, sourceKey, "xi", Number(target.dataset.pos));
+      clientState.dragKey = null;
+    });
+  });
+
+  const subsZone = $("set11-subs-zone");
+  const subHeader = document.querySelector('#set11-container [data-drop-zone="sub"]');
+  [subsZone, subHeader].filter(Boolean).forEach((zone) => {
+    zone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      subsZone?.classList.add("drag-over");
+    });
+    zone.addEventListener("dragleave", () => subsZone?.classList.remove("drag-over"));
+    zone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      subsZone?.classList.remove("drag-over");
+      const sourceKey = e.dataTransfer?.getData("text/plain") || clientState.dragKey;
+      movePlayerSlot(team, sourceKey, "sub", team.subSlots.length);
+      clientState.dragKey = null;
+    });
+  });
+}
+
+function renderSettings(room) {
+  const host = isHost();
+  $("role-badge").textContent = host ? "Host" : "Member";
+  $("settings-host-view").classList.toggle("hidden", !host);
+  $("settings-member-view").classList.toggle("hidden", host);
+  $("setting-bid-time").value = room.bidTime;
+  renderRulesInto("increment-rules-container", "rule-input");
+  $("readonly-rules-summary").innerHTML = `
+    <strong>Current Rules (Host Only):</strong> Timer: <strong>${room.bidTime}s</strong> •
+    Increments: ${room.incrementRules.map((r) => `₹${r.min}–${r.max} Cr → +₹${r.inc} Cr`).join(" | ")}
+  `;
+}
+
+$("btn-save-timer").onclick = () => {
+  const val = Math.max(5, Math.min(25, Number($("setting-bid-time").value) || 15));
+  $("setting-bid-time").value = val;
+  socket.emit("settings:update", { bidTime: val });
+  showToast(`Timer updated to ${val}s!`);
+};
+
+$("btn-add-rule").onclick = () => {
+  clientState.incrementRules = readRulesFrom("rule-input");
+  const last = clientState.incrementRules[clientState.incrementRules.length - 1];
+  const start = last ? last.max : 0;
+  clientState.incrementRules.push({ min: start, max: start + 5, inc: 0.5 });
+  renderRulesInto("increment-rules-container", "rule-input");
+};
+
+$("btn-save-rules").onclick = () => {
+  socket.emit("settings:update", { incrementRules: readRulesFrom("rule-input") });
+  showToast("Increment rules saved!");
+};
+
+$("btn-send-setting-req").onclick = () => {
+  const note = $("req-note").value.trim();
+  if (!note) return showToast("Enter a suggested value or reason.");
+  socket.emit("settings:request", { type: $("req-type").value, note });
+  $("req-note").value = "";
+  showToast("Request sent to host in Activities!");
+};
+
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.onclick = () => {
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+    btn.classList.add("active");
+    $(`tab-${btn.dataset.tab}`).classList.remove("hidden");
+  };
+});
+
+$("btn-open-players-drawer").onclick = () => {
+  if (clientState.room) renderPlayersModal(clientState.room);
+  $("modal-players").classList.remove("hidden");
+};
+$("btn-close-players-modal").onclick = () => $("modal-players").classList.add("hidden");
+
+document.querySelectorAll("[data-filter]").forEach((btn) => {
+  btn.onclick = () => {
+    clientState.playerFilter = btn.dataset.filter;
+    document.querySelectorAll("[data-filter]").forEach((b) => {
+      b.className = b === btn ? "btn-primary btn-sm" : "btn-ghost btn-sm";
+    });
+    if (clientState.room) renderPlayersModal(clientState.room);
+  };
+});
+
+function renderPlayersModal(room) {
+  const container = $("players-list-container");
+  const players = room.players || [];
+
+  if (clientState.playerFilter === "upcoming") {
+    const upcoming = players.filter((p) => p.status === "upcoming");
+    if (!upcoming.length) {
+      container.innerHTML = '<p class="muted">No upcoming players remaining.</p>';
+      return;
+    }
+
+    const setOrder = [];
+    const grouped = new Map();
+    for (const p of upcoming) {
+      const setName = p.set || "Main Set";
+      if (!grouped.has(setName)) {
+        setOrder.push(setName);
+        grouped.set(setName, []);
+      }
+      grouped.get(setName).push(p);
+    }
+
+    container.innerHTML = setOrder
+      .map((setName) => {
+        const group = grouped.get(setName);
+        const rows = group
+          .map(
+            (p) => `
+            <div class="list-item">
+              <div><strong>${p.name}</strong> <span class="muted">• ${p.country}, ${p.age}y • ${p.role}</span></div>
+              <span class="badge mono">Base ${fmtCr(p.basePrice)}</span>
+            </div>`
+          )
+          .join("");
+        return `<div class="category-header">${setName} Set (${group.length})</div>${rows}`;
+      })
+      .join("");
+    return;
+  }
+
+  if (clientState.playerFilter === "sold") {
+    const sold = players
+      .filter((p) => p.status === "sold")
+      .sort((a, b) => (b.resolvedSeq || 0) - (a.resolvedSeq || 0));
+
+    if (!sold.length) {
+      container.innerHTML = '<p class="muted">No players sold yet.</p>';
+      return;
+    }
+    container.innerHTML = sold
+      .map(
+        (p) => `
+        <div class="list-item">
+          <div><strong>${p.name}</strong> <span class="muted">• ${p.role}</span></div>
+          <span class="badge badge-sold mono">${p.teamId} • ${fmtCr(p.soldPrice)}</span>
+        </div>`
+      )
+      .join("");
+    return;
+  }
+
+  if (clientState.playerFilter === "unsold") {
+    const unsold = players
+      .filter((p) => p.status === "unsold")
+      .sort((a, b) => (b.resolvedSeq || 0) - (a.resolvedSeq || 0));
+
+    if (!unsold.length) {
+      container.innerHTML = '<p class="muted">No unsold players yet.</p>';
+      return;
+    }
+    container.innerHTML = unsold
+      .map(
+        (p) => `
+        <div class="list-item">
+          <div><strong>${p.name}</strong> <span class="muted">• ${p.role}</span></div>
+          <span class="badge badge-unsold mono">Base ${fmtCr(p.basePrice)}</span>
+        </div>`
+      )
+      .join("");
+    return;
+  }
+
+  const topPicks = players
+    .filter((p) => p.status === "sold")
+    .sort((a, b) => b.soldPrice - a.soldPrice || (b.resolvedSeq || 0) - (a.resolvedSeq || 0));
+
+  if (!topPicks.length) {
+    container.innerHTML = '<p class="muted">No top picks yet.</p>';
+    return;
+  }
+  container.innerHTML = topPicks
+    .map(
+      (p) => `
+      <div class="list-item">
+        <div><strong>${p.name}</strong> <span class="muted">• ${p.role}</span></div>
+        <span class="badge badge-sold mono">${p.teamId} • ${fmtCr(p.soldPrice)}</span>
+      </div>`
+    )
+    .join("");
+}
+
+window.setSummaryTeamView = (teamId, mode) => {
+  clientState.summaryViews[teamId] = mode;
+  clientState.summaryOpen[teamId] = true;
+  if (clientState.room) renderSummary(clientState.room);
+};
+
+window.toggleSummaryOpen = (teamId, isOpen) => {
+  clientState.summaryOpen[teamId] = Boolean(isOpen);
+};
+
+function renderSummary(room) {
+  const summaryCategories = [
+    { key: "Wicketkeeper", label: "WK (Wicketkeepers)" },
+    { key: "Batter", label: "BAT (Batters)" },
+    { key: "Bowler", label: "BOW (Bowlers)" },
+    { key: "All-Rounder", label: "AL (All-Rounders)" },
+  ];
+
+  $("summary-teams-grid").innerHTML = room.teams
+    .map((t) => {
+      ensureSquadSlots(t);
+      const layout = getTeamLayout(room.code, t.id);
+      const mode = clientState.summaryViews[t.id] || "squad";
+      const isOpen = Boolean(clientState.summaryOpen[t.id]);
+      const osCount = t.squad.filter((p) => p.nationality === "Overseas").length;
+      const xiFilled = t.xiSlots.filter(Boolean).length;
+      const ownerTag = t.owner
+        ? ` <span class="muted" style="font-size:0.78rem;font-weight:600;">(${t.owner})</span>`
+        : "";
+
+      let bodyHtml = "";
+      if (mode === "playing11") {
+        const xiHtml = t.xiSlots
+          .map((p, i) => {
+            if (!p) {
+              return `<div class="list-item"><span class="muted">${i + 1}. Empty Slot</span></div>`;
+            }
+            const osIcon = p.nationality === "Overseas" ? ' <span class="badge badge-os">✈ OS</span>' : "";
+            return `
+              <div class="list-item">
+                <span><strong>${i + 1}. ${p.name}</strong>${getRoleBadgesHTML(layout, p.key)}${osIcon} <span class="muted">(${p.role})</span></span>
+                <strong class="mono" style="color:var(--gold);">${fmtCr(p.price)}</strong>
+              </div>`;
+          })
+          .join("");
+
+        const subsHtml = t.subSlots.length
+          ? t.subSlots
+              .map(
+                (p, idx) => `
+                <div class="list-item">
+                  <span><strong>S${idx + 1}. ${p.name}</strong>${getRoleBadgesHTML(layout, p.key)} <span class="muted">(${p.role})</span></span>
+                  <strong class="mono" style="color:var(--gold);">${fmtCr(p.price)}</strong>
+                </div>`
+              )
+              .join("")
+          : '<p class="muted">No substitutes assigned.</p>';
+
+        bodyHtml = `<div class="category-header">Playing XI</div>${xiHtml}<div class="category-header">Substitutes</div>${subsHtml}`;
+      } else if (!t.squad.length) {
+        bodyHtml = '<p class="muted">No players bought.</p>';
+      } else {
+        bodyHtml = summaryCategories
+          .map(({ key, label }) => {
+            const group = t.squad.filter((p) => p.role === key);
+            if (!group.length) return "";
+            const rows = group
+              .map(
+                (p) => `
+                <div class="list-item">
+                  <span><strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)} <span class="muted">• ${p.nationality === "Overseas" ? "✈ OS" : "IND"}</span></span>
+                  <strong class="mono" style="color:var(--gold);">${fmtCr(p.price)}</strong>
+                </div>`
+              )
+              .join("");
+            return `<div class="category-header">${label} (${group.length})</div>${rows}`;
+          })
+          .join("");
+      }
+
+      const dropdownLabel =
+        mode === "playing11"
+          ? `View Playing 11 (${xiFilled}/11) & Subs (${t.subSlots.length})`
+          : `View Full Squad (${t.squad.length}/${room.maxSquad})`;
+
+      return `
+        <div class="card" style="margin-bottom: 0; border-top: 3px solid ${t.color};">
+          <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+            <h3 style="margin:0; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="dot" style="background:${t.color};color:${t.color}"></span>${t.id} — ${t.name}${ownerTag}
+            </h3>
+            ${statusHTML(t.online)}
+          </div>
+          <div class="row" style="margin-bottom: 10px;">
+            <button type="button" class="${mode === "squad" ? "btn-primary" : "btn-ghost"} btn-sm" onclick="setSummaryTeamView('${t.id}','squad')">Squad</button>
+            <button type="button" class="${mode === "playing11" ? "btn-primary" : "btn-ghost"} btn-sm" onclick="setSummaryTeamView('${t.id}','playing11')">Playing 11</button>
+          </div>
+          <div class="grid-3 mono" style="margin-bottom: 8px; text-align:center; background:rgba(5,9,18,0.78); padding:8px; border-radius:10px;">
+            <div><div class="muted" style="font-size:0.7rem;">Players</div><strong>${t.squad.length}/${room.maxSquad}</strong></div>
+            <div><div class="muted" style="font-size:0.7rem;">Overseas</div><strong>${osCount}/${room.maxOverseas}</strong></div>
+            <div><div class="muted" style="font-size:0.7rem;">Purse Left</div><strong style="color:var(--gold);">${fmtCr(t.purse)}</strong></div>
+          </div>
+          <details class="summary-dropdown" ${isOpen ? "open" : ""} ontoggle="toggleSummaryOpen('${t.id}', this.open)">
+            <summary class="summary-dropdown-summary">${dropdownLabel}</summary>
+            <div class="summary-dropdown-body">${bodyHtml}</div>
+          </details>
+        </div>`;
+    })
+    .join("");
+}
+
+renderRulesInto("lobby-increment-rules", "lobby-rule-input");
+const prefillRoom = new URLSearchParams(location.search).get("room");
+if (prefillRoom) $("input-join-code").value = prefillRoom.toUpperCase();
