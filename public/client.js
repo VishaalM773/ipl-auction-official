@@ -4,10 +4,11 @@ const CATEGORIES = ["Batter", "Wicketkeeper", "All-Rounder", "Bowler"];
 const SET11_STORAGE_KEY = "ipl_auction_set11_v1";
 
 function defaultRulesForPurse(maxPurse = 120) {
+  const cap = Number(maxPurse) || 120;
   return [
     { min: 0.2, max: 2.0, inc: 0.2 },
     { min: 2.0, max: 5.0, inc: 0.25 },
-    { min: 5.0, max: Number(maxPurse) || 120, inc: 0.5 },
+    { min: 5.0, max: cap, inc: 0.5 },
   ];
 }
 
@@ -25,12 +26,14 @@ const clientState = {
   lastBeepSec: null,
   audioCtx: null,
   dragKey: null,
+  selectedMoveKey: null,
   pendingSkipAction: null,
   set11Layouts: {},
   summaryViews: {},
   summaryOpen: {},
   toastHandle: null,
   panelAnimHandle: null,
+  creatingRoom: false,
   incrementRules: defaultRulesForPurse(120),
 };
 
@@ -39,6 +42,7 @@ const fmtCr = (n) => `₹${Number(n || 0).toFixed(2)} Cr`;
 
 function showToast(msg) {
   const el = $("toast");
+  if (!el) return;
   el.textContent = msg;
   el.classList.remove("hidden");
   clearTimeout(clientState.toastHandle);
@@ -117,19 +121,19 @@ function saveTeamLayout(roomCode, teamId, layout) {
 function getRoleBadgesHTML(layout, playerKey) {
   if (!layout || !playerKey) return "";
   const tags = [];
-  if (layout.captainKey === playerKey) tags.push(`<span class="role-tag role-tag-c">C</span>`);
-  if (layout.viceCaptainKey === playerKey) tags.push(`<span class="role-tag role-tag-vc">VC</span>`);
-  if (layout.wkKey === playerKey) tags.push(`<span class="role-tag role-tag-wk">WK</span>`);
-  return tags.join("");
+  if (layout.captainKey === playerKey) tags.push(`<span class="role-tag role-tag-c">(C)</span>`);
+  if (layout.viceCaptainKey === playerKey) tags.push(`<span class="role-tag role-tag-vc">(VC)</span>`);
+  if (layout.wkKey === playerKey) tags.push(`<span class="role-tag role-tag-wk">(WK)</span>`);
+  return tags.length ? ` ${tags.join(" ")}` : "";
 }
 
 function getRolePlainTags(layout, playerKey) {
   if (!layout || !playerKey) return "";
   const tags = [];
-  if (layout.captainKey === playerKey) tags.push("C");
-  if (layout.viceCaptainKey === playerKey) tags.push("VC");
-  if (layout.wkKey === playerKey) tags.push("WK");
-  return tags.length ? ` [${tags.join(", ")}]` : "";
+  if (layout.captainKey === playerKey) tags.push("(C)");
+  if (layout.viceCaptainKey === playerKey) tags.push("(VC)");
+  if (layout.wkKey === playerKey) tags.push("(WK)");
+  return tags.length ? ` ${tags.join(" ")}` : "";
 }
 
 function playAlertBeep(urgent = false) {
@@ -158,7 +162,7 @@ function playAlertBeep(urgent = false) {
 
 $("btn-buzzer-toggle").onclick = () => {
   clientState.buzzerEnabled = !clientState.buzzerEnabled;
-  $("btn-buzzer-toggle").textContent = clientState.buzzerEnabled ? "🔔 Buzzer: ON" : "🔕 Buzzer: OFF";
+  $("btn-buzzer-toggle").textContent = clientState.buzzerEnabled ? "🔔 ON" : "🔕 OFF";
   showToast(clientState.buzzerEnabled ? "Sub-5s alert buzzer enabled." : "Sub-5s alert buzzer muted.");
 };
 
@@ -210,10 +214,14 @@ window.removeRule = (idx) => {
 function readRulesFrom(inputClass) {
   const inputs = [...document.querySelectorAll(`.${inputClass}`)];
   if (!inputs.length) return clientState.incrementRules;
+  const fallbackMax =
+    clientState.room?.maxPurse ||
+    Number($("lobby-max-purse")?.value) ||
+    120;
   const map = new Map();
   for (const el of inputs) {
     const idx = Number(el.dataset.idx);
-    if (!map.has(idx)) map.set(idx, { min: 0, max: 120, inc: 0.25 });
+    if (!map.has(idx)) map.set(idx, { min: 0, max: fallbackMax, inc: 0.25 });
     map.get(idx)[el.dataset.field] = Math.max(0, Number(el.value) || 0);
   }
   return [...map.values()];
@@ -241,12 +249,29 @@ setInterval(() => {
   socket.emit("ping:check", now, (sentAt) => {
     const ms = Math.max(1, Math.round(performance.now() - sentAt));
     const el = $("ping-indicator");
+    if (!el) return;
     el.textContent = `● ${ms} ms`;
     el.style.color = ms < 60 ? "var(--success)" : "var(--warning)";
   });
 }, 2500);
 
+function resetCreateButton() {
+  clientState.creatingRoom = false;
+  const btn = $("btn-create-room");
+  if (btn) btn.disabled = false;
+}
+
+socket.on("connect_error", () => {
+  resetCreateButton();
+  showToast("Cannot reach auction server. Check that it is running.");
+});
+
+socket.on("disconnect", () => {
+  resetCreateButton();
+});
+
 socket.on("error:msg", (msg) => {
+  resetCreateButton();
   $("btn-start-game").disabled = false;
   showToast(msg);
 });
@@ -285,8 +310,12 @@ $("btn-lobby-add-rule").onclick = () => {
 };
 
 $("btn-create-room").onclick = () => {
+  if (clientState.creatingRoom) return;
   if (clientState.edition !== "mega_2025") {
     return showToast("Mega Auction Drafting Edition 2025 is Coming Soon.");
+  }
+  if (!socket.connected) {
+    return showToast("Disconnected from server. Reconnecting...");
   }
   const username = $("input-username").value.trim() || "Host";
   clientState.username = username;
@@ -300,6 +329,9 @@ $("btn-create-room").onclick = () => {
   $("lobby-max-os").value = maxOverseas;
   $("lobby-max-purse").value = maxPurse;
   $("lobby-bid-time").value = bidTime;
+
+  clientState.creatingRoom = true;
+  $("btn-create-room").disabled = true;
 
   socket.emit("room:create", {
     edition: clientState.edition,
@@ -327,8 +359,10 @@ $("btn-copy-link").onclick = () => {
 $("btn-back-lobby").onclick = () => socket.emit("room:leave");
 
 socket.on("room:left", () => {
+  resetCreateButton();
   clientState.room = null;
   clientState.myTeamId = null;
+  clientState.selectedMoveKey = null;
   clientState.lastLotKey = null;
   setBidLimitAlert("");
   $("panel-lot-anim")?.classList.add("hidden");
@@ -337,6 +371,7 @@ socket.on("room:left", () => {
 });
 
 socket.on("room:joined", ({ code, teamId }) => {
+  resetCreateButton();
   clientState.myTeamId = teamId || null;
   const url = new URL(location.href);
   url.searchParams.set("room", code);
@@ -348,7 +383,6 @@ socket.on("team:claimed", ({ teamId }) => {
   showToast(`Joined as ${teamId}!`);
 });
 
-/* In-panel SOLD / UNSOLD stamp animation inside #bid-bar-wrap */
 socket.on("auction:gavel", ({ isSold, title, detail, color }) => {
   clientState.lastBeepSec = null;
   const wrap = $("bid-bar-wrap");
@@ -387,6 +421,7 @@ socket.on("auction:tick", ({ timeLeft, timerEndsAt, paused }) => {
 });
 
 socket.on("room:state", (room) => {
+  resetCreateButton();
   clientState.room = room;
   clientState.incrementRules = room.incrementRules || clientState.incrementRules;
 
@@ -457,13 +492,15 @@ function renderWaiting(room) {
     .map((t) => {
       const isMine = t.id === clientState.myTeamId;
       const cls = `team-tile ${isMine ? "selected" : ""} ${t.owner && !isMine ? "taken" : ""}`;
+      const label = t.owner ? t.owner : "Open";
       return `
         <div class="${cls}" onclick="claimTeam('${t.id}')">
           <div class="team-code">
-            <span class="row" style="gap:6px;"><span class="dot" style="background:${t.color};color:${t.color}"></span>${t.id}</span>
+            <span class="dot" style="background:${t.color};color:${t.color}"></span>
+            <span>${t.id}</span>
             ${t.owner ? statusHTML(t.online) : ""}
           </div>
-          <div class="muted" style="font-size:0.78rem; margin-top:4px;">${t.owner ? `Taken: ${t.owner}` : "Available"}</div>
+          <div class="muted" style="font-size:0.66rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${label}</div>
         </div>`;
     })
     .join("");
@@ -509,21 +546,21 @@ $("btn-confirm-start").onclick = () => {
   requestAuctionStart();
 };
 
-$("btn-top-skip-player").onclick = () => {
+function openSkipConfirm(action) {
   if (!isHost() || !clientState.room?.currentPlayer) return;
-  clientState.pendingSkipAction = "player";
-  $("skip-modal-title").textContent = "Skip Current Player?";
-  $("skip-modal-text").textContent = `Are you sure you want to skip ${clientState.room.currentPlayer.name}? They will be marked unsold.`;
+  clientState.pendingSkipAction = action;
+  if (action === "player") {
+    $("skip-modal-title").textContent = "Skip Current Player?";
+    $("skip-modal-text").textContent = `Are you sure you want to skip ${clientState.room.currentPlayer.name}? They will be marked unsold.`;
+  } else {
+    $("skip-modal-title").textContent = "Skip Current Set?";
+    $("skip-modal-text").textContent = `Are you sure you want to skip all remaining players in "${clientState.room.currentPlayer.set}"?`;
+  }
   $("modal-skip-confirm").classList.remove("hidden");
-};
+}
 
-$("btn-top-skip-set").onclick = () => {
-  if (!isHost() || !clientState.room?.currentPlayer) return;
-  clientState.pendingSkipAction = "set";
-  $("skip-modal-title").textContent = "Skip Current Set?";
-  $("skip-modal-text").textContent = `Are you sure you want to skip all remaining players in "${clientState.room.currentPlayer.set}"?`;
-  $("modal-skip-confirm").classList.remove("hidden");
-};
+$("btn-settings-skip-player").onclick = () => openSkipConfirm("player");
+$("btn-settings-skip-set").onclick = () => openSkipConfirm("set");
 
 $("btn-cancel-skip").onclick = () => {
   clientState.pendingSkipAction = null;
@@ -539,37 +576,57 @@ $("btn-confirm-skip").onclick = () => {
 };
 
 function renderAnalytics(room, p, myTeam) {
-  const targetBid = room.highestTeamId === myTeam?.id ? room.currentBid : room.nextBid;
+  const isLeading = Boolean(myTeam && room.highestTeamId === myTeam.id);
+  const targetBid = isLeading ? room.currentBid : room.nextBid;
+
+  const myLabelEl = $("an-my-label");
+  const myPurseEl = $("an-my-purse");
+  const mySlotsEl = $("an-my-slots");
+  const afterBox = $("an-after-box");
+  const afterBuyEl = $("an-after-buy");
+  const afterNoteEl = $("an-after-note");
 
   if (!myTeam) {
-    $("an-my-label").textContent = "Your Current Purse";
-    $("an-my-purse").textContent = "—";
-    $("an-my-slots").textContent = "Spectator mode";
-    $("an-after-box").className = "analytic-box";
-    $("an-after-buy").textContent = "—";
-    $("an-after-note").textContent = "Claim a team to calculate";
+    if (myLabelEl) myLabelEl.textContent = "Your Purse";
+    if (myPurseEl) myPurseEl.textContent = "—";
+    if (mySlotsEl) mySlotsEl.textContent = "Spectator";
+    if (afterBox) afterBox.className = "analytic-box";
+    if (afterBuyEl) afterBuyEl.textContent = "—";
+    if (afterNoteEl) afterNoteEl.textContent = "Claim a team";
   } else {
-    const osCount = myTeam.squad.filter((pl) => pl.nationality === "Overseas").length;
-    const afterBuy = +(myTeam.purse - targetBid).toFixed(2);
-    const canAfford = myTeam.purse >= room.nextBid;
+    const squad = Array.isArray(myTeam.squad) ? myTeam.squad : [];
+    const osCount = squad.filter((pl) => pl.nationality === "Overseas").length;
+    const squadCap = Math.min(room.maxSquad || 25, 25);
+    const osCap = Math.min(room.maxOverseas || 8, 8);
+    const afterBuy = +(Number(myTeam.purse || 0) - Number(targetBid || 0)).toFixed(2);
+    const canAffordNext = Number(myTeam.purse || 0) >= Number(room.nextBid || 0);
+    const atSquadCap = squad.length >= squadCap;
+    const atOsCap = Boolean(p && p.nationality === "Overseas" && osCount >= osCap);
 
-    $("an-my-label").textContent = `Your Current Purse (${myTeam.id})`;
-    $("an-my-purse").textContent = fmtCr(myTeam.purse);
-    $("an-my-slots").textContent = `Squad: ${myTeam.squad.length}/${room.maxSquad} • OS: ${osCount}/${room.maxOverseas}`;
+    if (myLabelEl) myLabelEl.textContent = `${myTeam.id} Purse`;
+    if (myPurseEl) myPurseEl.textContent = fmtCr(myTeam.purse);
+    if (mySlotsEl) mySlotsEl.textContent = `${squad.length}/${squadCap} • OS ${osCount}/${osCap}`;
 
-    const afterBox = $("an-after-box");
-    if (room.highestTeamId === myTeam.id) {
-      afterBox.className = "analytic-box highlight-ok";
-      $("an-after-buy").textContent = fmtCr(afterBuy);
-      $("an-after-note").textContent = `Leading at ${fmtCr(room.currentBid)}`;
-    } else if (canAfford) {
-      afterBox.className = "analytic-box highlight-ok";
-      $("an-after-buy").textContent = fmtCr(afterBuy);
-      $("an-after-note").textContent = `If you win at ${fmtCr(room.nextBid)}`;
+    if (isLeading) {
+      if (afterBox) afterBox.className = "analytic-box highlight-ok";
+      if (afterBuyEl) afterBuyEl.textContent = fmtCr(afterBuy);
+      if (afterNoteEl) afterNoteEl.textContent = `Leading ${fmtCr(room.currentBid)}`;
+    } else if (atSquadCap) {
+      if (afterBox) afterBox.className = "analytic-box highlight-warn";
+      if (afterBuyEl) afterBuyEl.textContent = "Squad Full";
+      if (afterNoteEl) afterNoteEl.textContent = `${squadCap}/${squadCap} cap`;
+    } else if (atOsCap) {
+      if (afterBox) afterBox.className = "analytic-box highlight-warn";
+      if (afterBuyEl) afterBuyEl.textContent = "OS Full";
+      if (afterNoteEl) afterNoteEl.textContent = `${osCap}/${osCap} OS cap`;
+    } else if (canAffordNext) {
+      if (afterBox) afterBox.className = "analytic-box highlight-ok";
+      if (afterBuyEl) afterBuyEl.textContent = fmtCr(afterBuy);
+      if (afterNoteEl) afterNoteEl.textContent = `At ${fmtCr(room.nextBid)}`;
     } else {
-      afterBox.className = "analytic-box highlight-warn";
-      $("an-after-buy").textContent = "Insufficient";
-      $("an-after-note").textContent = `Short by ${fmtCr(room.nextBid - myTeam.purse)}`;
+      if (afterBox) afterBox.className = "analytic-box highlight-warn";
+      if (afterBuyEl) afterBuyEl.textContent = "Low Purse";
+      if (afterNoteEl) afterNoteEl.textContent = `Need ${fmtCr(Number(room.nextBid || 0) - Number(myTeam.purse || 0))}`;
     }
   }
 
@@ -578,30 +635,32 @@ function renderAnalytics(room, p, myTeam) {
       ? room.teams.find((t) => t.id === room.highestTeamId)
       : null;
 
+  const oppLabelEl = $("an-opp-label");
+  const oppPurseEl = $("an-opp-purse");
+  const oppSubEl = $("an-opp-sub");
+
   if (opp) {
-    const oppOs = opp.squad.filter((pl) => pl.nationality === "Overseas").length;
-    const ownerTag = opp.owner ? ` • ${opp.owner}` : "";
-    $("an-opp-label").textContent = `Opponent Current Purse (${opp.id}${ownerTag})`;
-    $("an-opp-purse").textContent = fmtCr(opp.purse);
-    $("an-opp-sub").textContent = `Players: ${opp.squad.length}/${room.maxSquad} • OS: ${oppOs}/${room.maxOverseas}`;
-  } else if (room.highestTeamId === myTeam?.id) {
-    $("an-opp-label").textContent = "Opponent Current Purse";
-    $("an-opp-purse").textContent = "You lead";
-    $("an-opp-sub").textContent = "Awaiting opponent counter-bid";
+    const oppSquad = Array.isArray(opp.squad) ? opp.squad : [];
+    const oppOs = oppSquad.filter((pl) => pl.nationality === "Overseas").length;
+    if (oppLabelEl) oppLabelEl.textContent = `${opp.id} Purse`;
+    if (oppPurseEl) oppPurseEl.textContent = fmtCr(opp.purse);
+    if (oppSubEl) oppSubEl.textContent = `${oppSquad.length}/${room.maxSquad} • OS ${oppOs}/${room.maxOverseas}`;
+  } else if (isLeading) {
+    if (oppLabelEl) oppLabelEl.textContent = "Opponent";
+    if (oppPurseEl) oppPurseEl.textContent = "You lead";
+    if (oppSubEl) oppSubEl.textContent = "Awaiting bid";
   } else {
-    $("an-opp-label").textContent = "Opponent Current Purse";
-    $("an-opp-purse").textContent = "—";
-    $("an-opp-sub").textContent = `Players: —/${room.maxSquad} • OS: —/${room.maxOverseas}`;
+    if (oppLabelEl) oppLabelEl.textContent = "Opponent";
+    if (oppPurseEl) oppPurseEl.textContent = "—";
+    if (oppSubEl) oppSubEl.textContent = `—/${room.maxSquad} • OS —/${room.maxOverseas}`;
   }
 }
 
 function renderAuction(room) {
   const host = isHost();
-  $("btn-top-skip-player").classList.toggle("hidden", !host);
-  $("btn-top-skip-set").classList.toggle("hidden", !host);
   $("btn-top-pause").classList.toggle("hidden", !host);
   $("btn-top-end").classList.toggle("hidden", !host);
-  $("btn-top-pause").textContent = room.paused ? "Resume Auction" : "Pause Auction";
+  $("btn-top-pause").textContent = room.paused ? "Resume" : "Pause";
 
   const p = room.currentPlayer;
   const lotKey = p ? `${p.key}-${room.currentIndex}` : null;
@@ -652,7 +711,7 @@ function renderAuction(room) {
     room.highestTeamId === myTeam.id ||
     blockedByOS ||
     blockedBySquad;
-  $("my-team-label").textContent = myTeam ? `${myTeam.id} (${clientState.username})` : "Spectator";
+  $("my-team-label").textContent = myTeam ? myTeam.id : "Spectator";
 
   const priceEl = $("current-bid-price");
   priceEl.textContent = fmtCr(room.currentBid);
@@ -668,11 +727,13 @@ function renderAuction(room) {
     const ht = room.teams.find((t) => t.id === room.highestTeamId);
     const glow = ht?.color || "#38bdf8";
     document.documentElement.style.setProperty("--team-glow", glow);
-    const ownerLabel = ht?.owner ? ` <span class="muted" style="font-size:0.82rem;font-weight:600;">(${ht.owner})</span>` : "";
-    $("current-bid-team").innerHTML = ht ? `${ht.id}${ownerLabel} ${statusHTML(ht.online)}` : room.highestTeamId;
+    const teamCode = ht?.id || room.highestTeamId;
+    $("current-bid-team").innerHTML = ht
+      ? `<strong>${teamCode}</strong> ${statusHTML(ht.online)}`
+      : `<strong>${teamCode}</strong>`;
   } else {
     document.documentElement.style.setProperty("--team-glow", "#38bdf8");
-    $("current-bid-team").textContent = "No bids yet";
+    $("current-bid-team").textContent = "—";
   }
 
   renderAnalytics(room, p, myTeam);
@@ -694,15 +755,17 @@ function renderAuctionTeams(room) {
   $("auction-teams-grid").innerHTML = room.teams
     .map((t) => {
       const ownerText = t.owner
-        ? `<span class="muted" style="font-size:0.74rem;font-weight:600;">(${t.owner})</span>`
+        ? `<div class="muted" style="font-size:0.62rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.owner}</div>`
         : "";
       return `
       <div class="team-tile" style="border-top: 3px solid ${t.color};" onclick="viewSquad('${t.id}')">
         <div class="team-code">
-          <span class="row" style="gap:6px;flex-wrap:wrap;"><span class="dot" style="background:${t.color};color:${t.color}"></span>${t.id} ${ownerText}</span>
+          <span class="dot" style="background:${t.color};color:${t.color}"></span>
+          <span>${t.id}</span>
           ${statusHTML(t.online)}
         </div>
-        <div class="muted mono" style="font-size:0.76rem; margin-top:4px;">${fmtCr(t.purse)} • ${t.squad.length}/${room.maxSquad}</div>
+        ${ownerText}
+        <div class="muted mono" style="font-size:0.66rem; margin-top:2px;">${fmtCr(t.purse)} • ${t.squad.length}/${room.maxSquad}</div>
       </div>`;
     })
     .join("");
@@ -853,16 +916,26 @@ function renderRoleButtonsHTML(teamId, layout, playerKey) {
 function renderSet11(room) {
   const team = room.teams.find((t) => t.id === clientState.myTeamId);
   if (!team) {
+    $("xi-heading").textContent = "Team - Playing XI";
     $("xi-team-badge").textContent = "Spectator";
     $("btn-download-xi-pdf").disabled = true;
     $("set11-container").innerHTML = '<p class="muted">Claim a team to manage your Playing 11.</p>';
     return;
   }
 
+  $("xi-heading").textContent = `${team.name} - Playing XI`;
   $("xi-team-badge").textContent = team.id;
   $("btn-download-xi-pdf").disabled = false;
   ensureSquadSlots(team);
   const layout = getTeamLayout(room.code, team.id);
+
+  const allKeys = new Set([
+    ...team.xiSlots.filter(Boolean).map((p) => p.key),
+    ...team.subSlots.map((p) => p.key),
+  ]);
+  if (clientState.selectedMoveKey && !allKeys.has(clientState.selectedMoveKey)) {
+    clientState.selectedMoveKey = null;
+  }
 
   const filledCount = team.xiSlots.filter(Boolean).length;
   let html = `<div class="category-header">Playing XI Positions 1–11 (${filledCount} / 11 filled)</div>`;
@@ -870,13 +943,14 @@ function renderSet11(room) {
   for (let i = 0; i < 11; i++) {
     const p = team.xiSlots[i];
     if (p) {
+      const selectedCls = clientState.selectedMoveKey === p.key ? " selected-move" : "";
       html += `
-        <div class="xi-slot" draggable="true" data-key="${p.key}" data-zone="xi" data-pos="${i}">
+        <div class="xi-slot${selectedCls}" draggable="true" data-key="${p.key}" data-zone="xi" data-pos="${i}">
           <div class="row">
             <span class="xi-pos mono">${i + 1}</span>
             <div>
               <strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)}
-              <div class="muted" style="font-size:0.75rem;">${p.role} • ${p.nationality === "Overseas" ? "Overseas ✈" : "Indian"}</div>
+              <div class="muted" style="font-size:0.74rem;">${p.role} • ${p.nationality === "Overseas" ? "Overseas ✈" : "Indian"}</div>
             </div>
           </div>
           ${renderRoleButtonsHTML(team.id, layout, p.key)}
@@ -886,26 +960,27 @@ function renderSet11(room) {
         <div class="xi-slot empty" data-zone="xi" data-pos="${i}">
           <div class="row">
             <span class="xi-pos mono">${i + 1}</span>
-            <span class="muted">Empty — drop a player here</span>
+            <span class="muted">Empty — drop or tap to move here</span>
           </div>
         </div>`;
     }
   }
 
-  html += `<div class="category-header" data-drop-zone="sub">Substitutes (${team.subSlots.length}) — Drag players to substitutes</div>`;
+  html += `<div class="category-header" data-drop-zone="sub">Substitutes (${team.subSlots.length}) — Drag or tap to move to substitutes</div>`;
   html += `<div id="set11-subs-zone" data-zone="sub" style="min-height: 54px; padding: 6px; border: 1px dashed var(--border); border-radius: 10px;">`;
 
   if (!team.subSlots.length) {
-    html += `<div class="muted" style="padding: 8px; text-align: center;">No substitutes yet — drag any player here.</div>`;
+    html += `<div class="muted" style="padding: 8px; text-align: center;">No substitutes yet — drag or tap any player here.</div>`;
   } else {
     team.subSlots.forEach((p, idx) => {
+      const selectedCls = clientState.selectedMoveKey === p.key ? " selected-move" : "";
       html += `
-        <div class="xi-slot" draggable="true" data-key="${p.key}" data-zone="sub" data-pos="${idx}">
+        <div class="xi-slot${selectedCls}" draggable="true" data-key="${p.key}" data-zone="sub" data-pos="${idx}">
           <div class="row">
             <span class="xi-pos mono" style="color:var(--muted);">S${idx + 1}</span>
             <div>
               <strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)}
-              <div class="muted" style="font-size:0.75rem;">${p.role} • ${p.nationality === "Overseas" ? "Overseas ✈" : "Indian"}</div>
+              <div class="muted" style="font-size:0.74rem;">${p.role} • ${p.nationality === "Overseas" ? "Overseas ✈" : "Indian"}</div>
             </div>
           </div>
           ${renderRoleButtonsHTML(team.id, layout, p.key)}
@@ -937,7 +1012,7 @@ $("btn-download-xi-pdf").onclick = () => {
 
     doc.setFont("helvetica", "bold");
     doc.setFontSize(18);
-    doc.text(`${team.name}  -  Playing XI`, 40, y);
+    doc.text(`${team.name} - Playing XI`, 40, y);
     y += 20;
 
     doc.setFont("helvetica", "normal");
@@ -948,7 +1023,7 @@ $("btn-download-xi-pdf").onclick = () => {
     for (let i = 0; i < 11; i++) {
       const p = team.xiSlots[i];
       const line = p
-        ? `${i + 1}. ${p.name} (${p.nationality === "Overseas" ? "Overseas [✈]" : "Indian"})${getRolePlainTags(layout, p.key)}`
+        ? `${i + 1}. ${p.name}${getRolePlainTags(layout, p.key)} (${p.nationality === "Overseas" ? "Overseas [✈]" : "Indian"})`
         : `${i + 1}. Empty Slot`;
       doc.text(line, 44, y);
       y += 20;
@@ -970,7 +1045,7 @@ $("btn-download-xi-pdf").onclick = () => {
           y = 50;
         }
         const natTag = p.nationality === "Overseas" ? "Overseas [✈]" : "Indian";
-        doc.text(`- ${p.name} (${natTag})${getRolePlainTags(layout, p.key)}`, 48, y);
+        doc.text(`- ${p.name}${getRolePlainTags(layout, p.key)} (${natTag})`, 48, y);
         y += 19;
       });
     }
@@ -994,18 +1069,18 @@ $("btn-download-xi-pdf").onclick = () => {
     .map((p, i) => {
       if (!p) return `<li>${i + 1}. Empty Slot</li>`;
       const nat = p.nationality === "Overseas" ? "Overseas ✈" : "Indian";
-      return `<li>${i + 1}. ${p.name} (${nat})${getRolePlainTags(layout, p.key)}</li>`;
+      return `<li>${i + 1}. ${p.name}${getRolePlainTags(layout, p.key)} (${nat})</li>`;
     })
     .join("");
   const subRows = team.subSlots.length
     ? team.subSlots
-        .map((p) => `<li>${p.name} (${p.nationality === "Overseas" ? "Overseas ✈" : "Indian"})${getRolePlainTags(layout, p.key)}</li>`)
+        .map((p) => `<li>${p.name}${getRolePlainTags(layout, p.key)} (${p.nationality === "Overseas" ? "Overseas ✈" : "Indian"})</li>`)
         .join("")
     : "<li>None</li>";
 
   w.document.write(`
     <html><head><title>${team.name} - Playing XI</title></head><body style="font-family:sans-serif;padding:24px;">
-      <h2>${team.name}  -  Playing XI</h2>
+      <h2>${team.name} - Playing XI</h2>
       <p>By - ${userName}</p>
       <ol style="list-style:none;padding-left:0;">${xiRows}</ol>
       <h3>Substitue:</h3>
@@ -1072,6 +1147,7 @@ function bindSet11DragAndDrop(team) {
     const key = el.dataset.key;
     el.addEventListener("dragstart", (e) => {
       clientState.dragKey = key;
+      clientState.selectedMoveKey = null;
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = "move";
         e.dataTransfer.setData("text/plain", key);
@@ -1100,6 +1176,30 @@ function bindSet11DragAndDrop(team) {
       movePlayerSlot(team, sourceKey, "xi", Number(target.dataset.pos));
       clientState.dragKey = null;
     });
+
+    target.addEventListener("click", (e) => {
+      if (e.target.closest(".role-pill-btn")) return;
+      const clickedKey = target.dataset.key || null;
+      const pos = Number(target.dataset.pos);
+
+      if (!clientState.selectedMoveKey) {
+        if (!clickedKey) return;
+        clientState.selectedMoveKey = clickedKey;
+        renderSet11(clientState.room);
+        showToast("Tap another slot or Substitutes to move.");
+        return;
+      }
+
+      if (clientState.selectedMoveKey === clickedKey) {
+        clientState.selectedMoveKey = null;
+        renderSet11(clientState.room);
+        return;
+      }
+
+      const movingKey = clientState.selectedMoveKey;
+      clientState.selectedMoveKey = null;
+      movePlayerSlot(team, movingKey, "xi", pos);
+    });
   });
 
   const subsZone = $("set11-subs-zone");
@@ -1118,14 +1218,25 @@ function bindSet11DragAndDrop(team) {
       movePlayerSlot(team, sourceKey, "sub", team.subSlots.length);
       clientState.dragKey = null;
     });
+
+    zone.addEventListener("click", (e) => {
+      if (e.target.closest(".role-pill-btn")) return;
+      if (!clientState.selectedMoveKey) return;
+      const movingKey = clientState.selectedMoveKey;
+      clientState.selectedMoveKey = null;
+      movePlayerSlot(team, movingKey, "sub", team.subSlots.length);
+    });
   });
 }
 
 function renderSettings(room) {
   const host = isHost();
+  const hasPlayer = Boolean(room.currentPlayer);
   $("role-badge").textContent = host ? "Host" : "Member";
   $("settings-host-view").classList.toggle("hidden", !host);
   $("settings-member-view").classList.toggle("hidden", host);
+  $("btn-settings-skip-player").disabled = !host || !hasPlayer;
+  $("btn-settings-skip-set").disabled = !host || !hasPlayer;
   $("setting-bid-time").value = room.bidTime;
   renderRulesInto("increment-rules-container", "rule-input");
   $("readonly-rules-summary").innerHTML = `
@@ -1385,7 +1496,7 @@ function renderSummary(room) {
             <button type="button" class="${mode === "squad" ? "btn-primary" : "btn-ghost"} btn-sm" onclick="setSummaryTeamView('${t.id}','squad')">Squad</button>
             <button type="button" class="${mode === "playing11" ? "btn-primary" : "btn-ghost"} btn-sm" onclick="setSummaryTeamView('${t.id}','playing11')">Playing 11</button>
           </div>
-          <div class="grid-3 mono" style="margin-bottom: 8px; text-align:center; background:rgba(5,9,18,0.78); padding:8px; border-radius:10px;">
+          <div class="analytics-grid mono" style="margin-bottom: 8px; text-align:center; background:rgba(5,9,18,0.78); padding:8px; border-radius:10px;">
             <div><div class="muted" style="font-size:0.7rem;">Players</div><strong>${t.squad.length}/${room.maxSquad}</strong></div>
             <div><div class="muted" style="font-size:0.7rem;">Overseas</div><strong>${osCount}/${room.maxOverseas}</strong></div>
             <div><div class="muted" style="font-size:0.7rem;">Purse Left</div><strong style="color:var(--gold);">${fmtCr(t.purse)}</strong></div>
@@ -1401,4 +1512,5 @@ function renderSummary(room) {
 
 renderRulesInto("lobby-increment-rules", "lobby-rule-input");
 const prefillRoom = new URLSearchParams(location.search).get("room");
-if (prefillRoom) $("input-join-code").value = prefillRoom.toUpperCase();
+const joinInput = $("input-join-code");
+if (prefillRoom && joinInput) joinInput.value = prefillRoom.toUpperCase();

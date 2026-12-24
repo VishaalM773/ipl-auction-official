@@ -7,550 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Space+Grotesk:wght@500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <style>
-        .summary-dropdown {
-      margin-top: 8px;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      background: rgba(5, 9, 18, 0.55);
-      overflow: hidden;
-    }
-    .summary-dropdown-summary {
-      list-style: none;
-      cursor: pointer;
-      padding: 9px 12px;
-      font-size: 0.82rem;
-      font-weight: 700;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      color: var(--text);
-      user-select: none;
-    }
-    .summary-dropdown-summary::-webkit-details-marker { display: none; }
-    .summary-dropdown-summary::after {
-      content: "▾";
-      font-size: 0.9rem;
-      color: var(--muted);
-      transition: transform 0.15s ease;
-    }
-    .summary-dropdown[open] .summary-dropdown-summary::after {
-      transform: rotate(180deg);
-    }
-    .summary-dropdown-body {
-      padding: 0 10px 10px;
-      max-height: 290px;
-      overflow-y: auto;
-    }
-
-    :root {
-      --bg: #050912;
-      --surface: rgba(11, 20, 38, 0.86);
-      --surface-2: rgba(19, 34, 62, 0.9);
-      --border: rgba(148, 163, 184, 0.16);
-      --border-hi: rgba(56, 189, 248, 0.45);
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --gold: #facc15;
-      --pitch: #10b981;
-      --success: #22c55e;
-      --danger: #ef4444;
-      --warning: #f59e0b;
-      --team-glow: #38bdf8;
-    }
-
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-
-    body {
-      font-family: 'Space Grotesk', system-ui, -apple-system, sans-serif;
-      color: var(--text);
-      min-height: 100vh;
-      display: flex;
-      justify-content: center;
-      padding: 18px 14px 48px;
-      background:
-        radial-gradient(ellipse 75% 42% at 50% -6%, rgba(56, 189, 248, 0.2), transparent 62%),
-        radial-gradient(circle at 10% 18%, rgba(16, 185, 129, 0.11), transparent 40%),
-        radial-gradient(circle at 90% 12%, rgba(250, 204, 15, 0.11), transparent 38%),
-        linear-gradient(180deg, rgba(16, 185, 129, 0.03) 0%, transparent 28%),
-        repeating-linear-gradient(
-          90deg,
-          rgba(255, 255, 255, 0.015) 0px,
-          rgba(255, 255, 255, 0.015) 1px,
-          transparent 1px,
-          transparent 72px
-        ),
-        var(--bg);
-    }
-
-    .mono { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
-    .app { width: 100%; max-width: 1060px; }
-    .hidden { display: none !important; }
-
-    /* Broadcast Cards */
-    .card {
-      position: relative;
-      background: var(--surface);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 20px 22px;
-      margin-bottom: 14px;
-      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-    }
-
-    .hero-card {
-      overflow: hidden;
-      background:
-        linear-gradient(125deg, rgba(14, 34, 58, 0.96), rgba(9, 16, 30, 0.96) 58%, rgba(16, 44, 38, 0.72));
-      border-color: rgba(250, 204, 15, 0.25);
-    }
-    .hero-card::before {
-      content: "";
-      position: absolute;
-      inset: 0 0 auto 0;
-      height: 3px;
-      background: linear-gradient(90deg, var(--accent), var(--gold), var(--pitch));
-    }
-
-    h1 {
-      font-family: 'Syne', 'Space Grotesk', sans-serif;
-      font-size: clamp(1.45rem, 2.8vw, 1.95rem);
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      background: linear-gradient(90deg, #ffffff 0%, #7dd3fc 52%, #fde047 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      margin-bottom: 4px;
-    }
-    h2 { font-size: 1.08rem; font-weight: 700; letter-spacing: 0.01em; margin-bottom: 10px; }
-    h3 { font-size: 0.96rem; font-weight: 700; margin-bottom: 8px; }
-    .muted { color: var(--muted); font-size: 0.85rem; }
-
-    label {
-      display: block;
-      font-size: 0.73rem;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--muted);
-      margin-bottom: 5px;
-    }
-
-    input[type="text"], input[type="number"], select {
-      width: 100%;
-      padding: 10px 12px;
-      border-radius: 11px;
-      border: 1px solid var(--border);
-      background: rgba(5, 9, 18, 0.82);
-      color: var(--text);
-      font-family: inherit;
-      font-size: 0.9rem;
-      outline: none;
-      transition: border-color 0.18s ease, box-shadow 0.18s ease;
-    }
-    input:focus, select:focus {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18);
-    }
-
-    button {
-      cursor: pointer;
-      border: none;
-      border-radius: 11px;
-      padding: 9px 15px;
-      font-family: inherit;
-      font-weight: 700;
-      font-size: 0.86rem;
-      letter-spacing: 0.01em;
-      transition: transform 0.12s ease, filter 0.16s ease, box-shadow 0.2s ease;
-    }
-    button:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.09); }
-    button:active:not(:disabled) { transform: scale(0.97); }
-    button:disabled { opacity: 0.38; cursor: not-allowed; transform: none; }
-    .btn-sm { padding: 6px 11px; font-size: 0.77rem; border-radius: 9px; }
-
-    .btn-primary { background: linear-gradient(135deg, #38bdf8, #0284c7); color: #03121e; box-shadow: 0 6px 18px rgba(56, 189, 248, 0.25); }
-    .btn-success { background: linear-gradient(135deg, #22c55e, #059669); color: #031d0d; box-shadow: 0 6px 18px rgba(34, 197, 94, 0.25); }
-    .btn-danger { background: linear-gradient(135deg, #ef4444, #b91c1c); color: #fff; }
-    .btn-warning { background: linear-gradient(135deg, #fbbf24, #d97706); color: #1d1202; }
-    .btn-ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
-
-    .icon-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 11px;
-      font-size: 0.77rem;
-      border-radius: 9px;
-      background: rgba(56, 189, 248, 0.14);
-      color: #7dd3fc;
-      border: 1px solid rgba(56, 189, 248, 0.35);
-    }
-
-    .edition-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
-    .edition-card {
-      background: rgba(5, 9, 18, 0.78);
-      border: 1.5px solid var(--border);
-      border-radius: 14px;
-      padding: 15px;
-      cursor: pointer;
-      transition: all 0.18s ease;
-    }
-    .edition-card:hover { border-color: var(--accent); transform: translateY(-2px); }
-    .edition-card.active {
-      border-color: var(--pitch);
-      background: linear-gradient(145deg, rgba(16, 185, 129, 0.14), rgba(8, 17, 32, 0.92));
-      box-shadow: 0 0 24px rgba(16, 185, 129, 0.16);
-    }
-    .edition-card.coming-soon { border-style: dashed; opacity: 0.82; }
-    .edition-title { font-weight: 800; font-size: 0.98rem; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .pill-soon {
-      font-size: 0.7rem;
-      padding: 2px 9px;
-      border-radius: 999px;
-      background: rgba(245, 158, 11, 0.16);
-      color: #fcd34d;
-      border: 1px solid rgba(245, 158, 11, 0.42);
-    }
-
-    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-    .teams-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 10px; margin-top: 10px; }
-
-    .team-tile {
-      position: relative;
-      overflow: hidden;
-      background: rgba(7, 13, 26, 0.85);
-      border: 1.5px solid var(--border);
-      border-radius: 13px;
-      padding: 12px;
-      cursor: pointer;
-      transition: transform 0.15s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-    }
-    .team-tile:hover { transform: translateY(-2px); border-color: var(--accent); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35); }
-    .team-tile.selected { border-color: var(--success); background: rgba(16, 48, 38, 0.72); box-shadow: 0 0 20px rgba(34, 197, 94, 0.2); }
-    .team-tile.taken { opacity: 0.86; }
-    .team-code { font-weight: 800; font-size: 0.96rem; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; box-shadow: 0 0 8px currentColor; }
-    .online-dot { font-size: 0.72rem; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; }
-    .is-online { color: var(--success); }
-    .is-offline { color: var(--muted); }
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      padding: 3px 10px;
-      border-radius: 999px;
-      font-size: 0.73rem;
-      font-weight: 700;
-      letter-spacing: 0.03em;
-      background: rgba(19, 34, 62, 0.88);
-      border: 1px solid var(--border);
-    }
-    .badge-ind { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.12); }
-    .badge-os { color: #fde047; border-color: rgba(250, 204, 15, 0.45); background: rgba(250, 204, 15, 0.12); }
-    .badge-sold { color: #4ade80; border-color: rgba(34, 197, 94, 0.45); background: rgba(34, 197, 94, 0.14); }
-    .badge-unsold { color: #f87171; border-color: rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.14); }
-
-    .ping-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 5px 11px;
-      border-radius: 999px;
-      font-size: 0.74rem;
-      font-weight: 700;
-      background: rgba(5, 9, 18, 0.88);
-      border: 1px solid var(--border);
-      color: var(--success);
-    }
-
-    .stage-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 14px;
-      font-size: 0.86rem;
-    }
-    .set-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 8px;
-      background: rgba(250, 204, 15, 0.14);
-      border: 1px solid rgba(250, 204, 15, 0.35);
-      color: var(--gold);
-      font-weight: 800;
-      font-size: 0.78rem;
-    }
-    .player-header-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
-    .player-name {
-      font-family: 'Syne', 'Space Grotesk', sans-serif;
-      font-size: clamp(1.55rem, 3.2vw, 2.15rem);
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      line-height: 1.08;
-    }
-    .player-meta-inline { font-size: 0.92rem; color: var(--muted); font-weight: 600; }
-
-    /* =========================================================================
-       BID BOX / PANEL WITH IN-PANEL SOLD & UNSOLD STAMP ANIMATION
-       ========================================================================= */
-    .bid-bar-wrap {
-      position: relative;
-      border-radius: 16px;
-      margin-top: 14px;
-      overflow: hidden;
-      border: 2px solid var(--team-glow);
-      box-shadow: 0 0 28px color-mix(in srgb, var(--team-glow) 26%, transparent);
-      transition: border-color 0.25s ease, box-shadow 0.25s ease;
-      background: linear-gradient(135deg, rgba(14, 28, 54, 0.97), rgba(5, 10, 20, 0.98));
-    }
-    .bid-bar {
-      display: grid;
-      grid-template-columns: 1fr 1.28fr 1fr;
-      gap: 16px;
-      align-items: center;
-      padding: 20px 22px;
-      text-align: center;
-      transition: filter 0.2s ease, opacity 0.2s ease;
-    }
-    .bid-bar-wrap.lot-resolved .bid-bar {
-      opacity: 0.22;
-      filter: blur(1.5px);
-    }
-
-    .bid-side-left { text-align: left; }
-    .bid-side-right { text-align: right; }
-
-    #btn-bid {
-      width: 100%;
-      padding: 16px 14px;
-      font-size: 1.12rem;
-      font-weight: 800;
-      letter-spacing: 0.03em;
-      background: linear-gradient(135deg, #22c55e, #059669);
-      color: #021d0e;
-      box-shadow: 0 8px 24px rgba(34, 197, 94, 0.32);
-    }
-    .bid-price { font-size: 1.7rem; font-weight: 800; color: var(--gold); }
-    .bid-price.pop { animation: pricePop 0.26s ease; }
-    @keyframes pricePop {
-      0% { transform: scale(1); }
-      50% { transform: scale(1.13); color: #fff; }
-      100% { transform: scale(1); }
-    }
-    .bid-team-name { font-size: 1.18rem; font-weight: 800; color: var(--team-glow); }
-
-    .timer-pill {
-      display: inline-block;
-      margin-top: 6px;
-      padding: 4px 12px;
-      border-radius: 999px;
-      font-weight: 800;
-      font-size: 0.82rem;
-      background: rgba(5, 9, 18, 0.92);
-      border: 1px solid var(--border);
-    }
-    .timer-danger { color: var(--danger); border-color: var(--danger); animation: pulseRed 0.6s infinite alternate; }
-    @keyframes pulseRed {
-      from { box-shadow: 0 0 0 rgba(239, 68, 68, 0.2); }
-      to { box-shadow: 0 0 14px rgba(239, 68, 68, 0.8); }
-    }
-
-    .timer-track { position: relative; z-index: 4; width: 100%; height: 8px; background: rgba(5, 9, 18, 0.96); overflow: hidden; }
-    .timer-fill { height: 100%; width: 100%; transform-origin: left center; transform: scaleX(1); background: var(--success); will-change: transform, background-color; }
-
-    /* In-panel animation overlay */
-    .panel-lot-anim {
-      position: absolute;
-      inset: 0 0 8px 0;
-      z-index: 3;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      pointer-events: none;
-      overflow: hidden;
-      background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--stamp-color, #facc15) 22%, rgba(5, 10, 20, 0.86)), rgba(5, 10, 20, 0.88));
-    }
-    .panel-lot-anim::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background: linear-gradient(105deg, transparent 35%, color-mix(in srgb, var(--stamp-color, #facc15) 28%, transparent) 50%, transparent 65%);
-      transform: translateX(-120%);
-      animation: lightSweep 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-    }
-    .lot-stamp {
-      position: relative;
-      z-index: 2;
-      font-family: 'Syne', 'Space Grotesk', sans-serif;
-      font-size: clamp(1.6rem, 3.8vw, 2.55rem);
-      font-weight: 800;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      padding: 6px 24px;
-      border-radius: 12px;
-      border: 3px solid var(--stamp-color, #facc15);
-      color: var(--stamp-color, #facc15);
-      background: rgba(5, 9, 18, 0.72);
-      box-shadow: 0 0 32px color-mix(in srgb, var(--stamp-color, #facc15) 45%, transparent);
-      transform: scale(1.65) rotate(-5deg);
-      opacity: 0;
-      animation: stampSlam 0.42s cubic-bezier(0.18, 0.9, 0.32, 1.15) forwards;
-    }
-    .lot-stamp-sub {
-      position: relative;
-      z-index: 2;
-      font-size: 0.96rem;
-      font-weight: 700;
-      color: #f8fafc;
-      letter-spacing: 0.02em;
-      opacity: 0;
-      animation: subFade 0.35s ease 0.14s forwards;
-    }
-    @keyframes stampSlam {
-      0% { transform: scale(2.1) rotate(-8deg); opacity: 0; }
-      70% { transform: scale(0.94) rotate(-2deg); opacity: 1; }
-      100% { transform: scale(1) rotate(-2deg); opacity: 1; }
-    }
-    @keyframes lightSweep {
-      0% { transform: translateX(-120%); }
-      100% { transform: translateX(140%); }
-    }
-    @keyframes subFade {
-      from { opacity: 0; transform: translateY(6px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    .bid-limit-alert {
-      margin-top: 8px;
-      color: #f87171;
-      font-size: 0.85rem;
-      font-weight: 700;
-      min-height: 18px;
-    }
-
-    /* Analytics Row (Opponent Leftover Purse Restored) */
-    .analytics-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 14px; }
-    .analytic-box {
-      background: rgba(5, 9, 18, 0.82);
-      border: 1px solid var(--border);
-      border-radius: 13px;
-      padding: 13px 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .analytic-box.highlight-ok { border-color: rgba(34, 197, 94, 0.45); background: rgba(12, 34, 24, 0.56); }
-    .analytic-box.highlight-warn { border-color: rgba(239, 68, 68, 0.5); background: rgba(45, 16, 18, 0.56); }
-    .analytic-box.highlight-opp { border-color: color-mix(in srgb, var(--team-glow) 55%, transparent); }
-    .analytic-label { font-size: 0.71rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-    .analytic-val { font-size: 1.32rem; font-weight: 800; color: #fff; }
-    .analytic-sub { font-size: 0.78rem; color: var(--muted); }
-
-    /* Interactive Tabs */
-    .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
-    .tab-btn { background: rgba(7, 13, 26, 0.84); color: var(--muted); border: 1px solid var(--border); padding: 11px 8px; font-size: 0.88rem; }
-    .tab-btn.active { background: linear-gradient(135deg, #38bdf8, #0284c7); color: #03121e; border-color: transparent; box-shadow: 0 6px 18px rgba(56, 189, 248, 0.25); }
-
-    .tab-panel { min-height: 220px; }
-    .sub-filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-    .category-header { font-size: 0.75rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.07em; color: var(--gold); margin: 12px 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
-    .category-header:first-child { margin-top: 0; }
-    .list-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; background: rgba(5, 9, 18, 0.74); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 6px; font-size: 0.88rem; }
-
-    .xi-slot {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 10px 12px;
-      background: rgba(5, 9, 18, 0.78);
-      border: 1px solid var(--border);
-      border-radius: 11px;
-      margin-bottom: 6px;
-      user-select: none;
-      cursor: grab;
-      transition: border-color 0.15s ease, transform 0.15s ease;
-    }
-    .xi-slot.empty { border-style: dashed; background: rgba(5, 9, 18, 0.4); cursor: copy; }
-    .xi-slot.dragging { opacity: 0.55; border-color: var(--accent); transform: scale(1.01); }
-    .xi-slot.drag-over { border-color: var(--gold); background: rgba(250, 204, 21, 0.08); }
-    .xi-pos {
-      width: 30px;
-      height: 30px;
-      border-radius: 8px;
-      background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(16, 185, 129, 0.2));
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      color: var(--accent);
-      font-weight: 800;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 0.82rem;
-      flex-shrink: 0;
-    }
-
-    .xi-actions { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
-    .role-pill-btn {
-      padding: 3px 8px;
-      font-size: 0.72rem;
-      font-weight: 800;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-      background: rgba(19, 34, 62, 0.85);
-      color: var(--muted);
-    }
-    .role-pill-btn.active-c { background: rgba(250, 204, 15, 0.2); border-color: var(--gold); color: var(--gold); }
-    .role-pill-btn.active-vc { background: rgba(56, 189, 248, 0.2); border-color: var(--accent); color: #7dd3fc; }
-    .role-pill-btn.active-wk { background: rgba(34, 197, 94, 0.2); border-color: var(--success); color: #4ade80; }
-    .role-tag {
-      display: inline-block;
-      margin-left: 6px;
-      padding: 1px 6px;
-      border-radius: 5px;
-      font-size: 0.68rem;
-      font-weight: 800;
-      vertical-align: middle;
-    }
-    .role-tag-c { background: rgba(250, 204, 15, 0.2); color: var(--gold); border: 1px solid rgba(250, 204, 15, 0.45); }
-    .role-tag-vc { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.45); }
-    .role-tag-wk { background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.45); }
-
-
-    .feed-box { max-height: 205px; overflow-y: auto; background: rgba(5, 9, 18, 0.76); border: 1px solid var(--border); border-radius: 11px; padding: 10px 12px; margin-bottom: 10px; }
-    .feed-line { font-size: 0.85rem; padding: 6px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.1); }
-    .feed-line:last-child { border-bottom: none; }
-
-    .rule-row { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 8px; align-items: end; background: rgba(5, 9, 18, 0.72); border: 1px solid var(--border); border-radius: 11px; padding: 10px; margin-bottom: 8px; }
-
-    .modal-backdrop { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.78); backdrop-filter: blur(5px); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 60; }
-    .modal { background: #0e182e; border: 1px solid var(--border); border-radius: 16px; padding: 20px; max-width: 590px; width: 100%; max-height: 85vh; overflow-y: auto; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65); }
-
-    .toast { position: fixed; bottom: 22px; right: 22px; background: #14223c; color: #fff; border: 1px solid var(--accent); padding: 10px 16px; border-radius: 11px; font-size: 0.88rem; font-weight: 600; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45); z-index: 90; }
-
-    .summary-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
-
-    @media (max-width: 720px) {
-      .grid-2, .grid-3, .grid-4, .edition-grid, .analytics-grid, .bid-bar { grid-template-columns: 1fr; text-align: center; }
-      .bid-side-left, .bid-side-right { text-align: center; }
-      .tabs { grid-template-columns: repeat(2, 1fr); }
-      .rule-row { grid-template-columns: 1fr 1fr; }
-    }
-  </style>
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <div class="app">
@@ -558,7 +15,7 @@
     <section id="view-lobby">
       <div class="card hero-card">
         <h1>🏏 IPL Auction Arena</h1>
-        <p class="muted">Broadcast-grade live auction room •  Real-time purses &amp; Playing XI builder.</p>
+        <p class="muted">Broadcast-grade live auction room • Real-time purses &amp; Playing XI builder.</p>
       </div>
 
       <div class="card">
@@ -675,12 +132,10 @@
             <span class="set-chip mono" id="stage-set">M1</span>
             <span class="muted">Player <strong class="mono" style="color:#fff;" id="stage-num">1 / 318</strong></span>
           </div>
-          <div class="row">
-            <button class="btn-warning btn-sm" id="btn-top-skip-player">Skip Player</button>
-            <button class="btn-warning btn-sm" id="btn-top-skip-set">Skip Set</button>
-            <button class="btn-warning btn-sm" id="btn-top-pause">Pause Auction</button>
-            <button class="btn-ghost btn-sm" id="btn-buzzer-toggle" title="Alert buzzer below 5s">🔔 Buzzer: ON</button>
-            <button class="btn-danger btn-sm" id="btn-top-end">End Auction</button>
+          <div class="row top-controls">
+            <button class="btn-warning btn-sm" id="btn-top-pause">Pause</button>
+            <button class="btn-ghost btn-sm" id="btn-buzzer-toggle" title="Alert buzzer below 5s">🔔 ON</button>
+            <button class="btn-danger btn-sm" id="btn-top-end">End</button>
             <span class="ping-pill mono" id="ping-indicator">● -- ms</span>
           </div>
         </div>
@@ -699,7 +154,6 @@
           <span class="muted">Base Price: <strong class="mono" id="stage-base" style="color:var(--gold);">₹2.00 Cr</strong></span>
         </div>
 
-        <!-- Bid Panel with In-Panel SOLD / UNSOLD Stamp Animation -->
         <div class="bid-bar-wrap" id="bid-bar-wrap">
           <div class="panel-lot-anim hidden" id="panel-lot-anim">
             <div class="lot-stamp" id="panel-lot-stamp">SOLD TO CSK</div>
@@ -710,19 +164,19 @@
             <div class="bid-side-left">
               <div class="muted">Current Bid Price</div>
               <div class="bid-price mono" id="current-bid-price">₹2.00 Cr</div>
-              <div class="muted" style="font-size: 0.78rem;">Next Increment: <strong class="mono" id="next-inc-label" style="color: var(--accent);">Base Price</strong></div>
+              <div class="muted" style="font-size: 0.72rem;">Next: <strong class="mono" id="next-inc-label" style="color: var(--accent);">Base Price</strong></div>
             </div>
 
             <div>
               <button id="btn-bid" class="mono">BID ₹2.00 Cr</button>
-              <div class="muted" style="margin-top: 6px; font-size: 0.8rem;">
+              <div class="muted" style="margin-top: 5px; font-size: 0.74rem;">
                 Your Team: <strong id="my-team-label" style="color:#fff;">-</strong>
               </div>
             </div>
 
             <div class="bid-side-right">
-              <div class="muted">Current Bidding Team</div>
-              <div class="bid-team-name" id="current-bid-team">No bids yet</div>
+              <div class="bid-with-label">Bid With</div>
+              <div class="bid-team-name" id="current-bid-team">—</div>
               <div class="timer-pill mono" id="timer-display">15.0s</div>
             </div>
           </div>
@@ -734,7 +188,6 @@
 
         <div class="bid-limit-alert hidden" id="bid-limit-alert"></div>
 
-        <!-- Analytics with Opponent Leftover Purse Restored -->
         <div class="analytics-grid">
           <div class="analytic-box">
             <span class="analytic-label" id="an-my-label">Your Current Purse</span>
@@ -743,7 +196,7 @@
           </div>
 
           <div class="analytic-box highlight-ok" id="an-after-box">
-            <span class="analytic-label">Purse Left If You Buy</span>
+            <span class="analytic-label">Post-Buy Purse</span>
             <span class="analytic-val mono" id="an-after-buy">—</span>
             <span class="analytic-sub" id="an-after-note">Claim a team to calculate</span>
           </div>
@@ -753,7 +206,6 @@
             <span class="analytic-val mono" id="an-opp-purse">—</span>
             <span class="analytic-sub mono" id="an-opp-sub">Players: — • OS: —</span>
           </div>
-
         </div>
       </div>
 
@@ -766,7 +218,7 @@
         </div>
 
         <div id="tab-squads" class="tab-panel">
-          <p class="muted" style="margin-bottom: 8px;">Click any of the 10 official IPL teams to view their categorized squad and online status.</p>
+          <p class="muted" style="margin-bottom: 8px;">Click teams to view their Squad .</p>
           <div class="teams-grid" id="auction-teams-grid"></div>
           <div id="selected-squad-view" class="card" style="margin-top: 12px; margin-bottom: 0; background: rgba(5, 9, 18, 0.76);">
             <h3 id="squad-view-title">Select a team above</h3>
@@ -777,21 +229,21 @@
         <div id="tab-activities" class="tab-panel hidden">
           <h3>Live Bid History, Setting Requests &amp; Room Chat</h3>
           <div class="feed-box" id="activity-feed"></div>
-          <div class="row">
-            <input type="text" id="chat-input" placeholder="Send a message to the room..." style="flex: 1;" />
+          <div class="chat-row">
+            <input type="text" id="chat-input" placeholder="Send a message to the room..." />
             <button class="btn-primary" id="btn-send-chat">Send</button>
           </div>
         </div>
 
         <div id="tab-set11" class="tab-panel hidden">
-            <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
-               <h3 style="margin: 0;">Set Your Playing 11 &amp; Substitutes</h3>
-               <div class="row">
-               <button class="icon-btn" id="btn-download-xi-pdf" title="Download Playing 11 as PDF">
+          <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
+            <h3 id="xi-heading" style="margin: 0;">Team - Playing XI</h3>
+            <div class="row">
+              <button class="icon-btn" id="btn-download-xi-pdf" title="Download Playing 11 as PDF">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                 <polyline points="7 10 12 15 17 10"></polyline>
-                 <line x1="12" y1="15" x2="12" y2="3"></line>
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
                 </svg>
                 PDF
               </button>
@@ -799,11 +251,10 @@
             </div>
           </div>
           <p class="muted" style="margin-bottom: 10px;">
-            Drag players into positions 1–11 or substitutes, and assign <strong>C</strong>, <strong>VC</strong>, and <strong>WK</strong> on the right. Click PDF to download your exact Playing 11 order.
+            Position your players(1-11) and substitutes, and assign <strong>C</strong>, <strong>VC</strong>, and <strong>WK</strong>.
           </p>
           <div id="set11-container"></div>
         </div>
-
 
         <div id="tab-settings" class="tab-panel hidden">
           <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
@@ -812,6 +263,14 @@
           </div>
 
           <div id="settings-host-view" class="hidden">
+            <div class="card" style="background: rgba(5, 9, 18, 0.76); margin-bottom: 14px;">
+              <h3 style="margin-top: 0;">Host Controls</h3>
+              <div class="row">
+                <button class="btn-warning btn-sm" id="btn-settings-skip-player" type="button">Skip Current Player</button>
+                <button class="btn-warning btn-sm" id="btn-settings-skip-set" type="button">Skip Current Set</button>
+              </div>
+            </div>
+
             <div class="grid-2" style="margin-bottom: 14px;">
               <div>
                 <label for="setting-bid-time">Bidding Countdown Time (5–25 seconds)</label>

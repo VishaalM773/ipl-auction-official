@@ -33,6 +33,24 @@ function getDefaultRules(maxPurse = 120) {
   ];
 }
 
+function sanitizeRules(rules, maxPurse = 120) {
+  if (!Array.isArray(rules) || !rules.length) return getDefaultRules(maxPurse);
+  const cleaned = rules
+    .map((r) => {
+      const min = Number(r?.min);
+      const max = Number(r?.max);
+      const inc = Number(r?.inc);
+      if (!Number.isFinite(min) || !Number.isFinite(max) || !Number.isFinite(inc)) return null;
+      return {
+        min: Math.max(0, min),
+        max: Math.max(0, max),
+        inc: Math.max(0.05, inc),
+      };
+    })
+    .filter(Boolean);
+  return cleaned.length ? cleaned : getDefaultRules(maxPurse);
+}
+
 function getRecoveryRatio(bidTime) {
   if (bidTime <= 6) return 0.6;
   if (bidTime <= 15) return 0.45;
@@ -96,7 +114,7 @@ function buildSetShuffledDrawOrder(players) {
 }
 
 function getDynamicIncrement(rules, price, maxPurse = 120) {
-  const sorted = [...(rules || getDefaultRules(maxPurse))].sort((a, b) => a.min - b.min);
+  const sorted = [...sanitizeRules(rules, maxPurse)].sort((a, b) => a.min - b.min);
   for (const r of sorted) {
     if (price >= r.min && price < r.max) return Number(r.inc) || 0.25;
   }
@@ -154,10 +172,7 @@ function createRoomObject(socketId, cfg = {}) {
     timerEndsAt: null,
     timeLeft: bidTime,
     paused: false,
-    incrementRules:
-      Array.isArray(cfg.incrementRules) && cfg.incrementRules.length
-        ? cfg.incrementRules
-        : getDefaultRules(maxPurse),
+    incrementRules: sanitizeRules(cfg.incrementRules, maxPurse),
     teams: IPL_TEAMS.map((t) => ({
       ...t,
       owner: null,
@@ -586,7 +601,7 @@ io.on("connection", (socket) => {
       }
     }
     if (Array.isArray(patch.incrementRules) && patch.incrementRules.length) {
-      room.incrementRules = patch.incrementRules;
+      room.incrementRules = sanitizeRules(patch.incrementRules, room.maxPurse);
     }
     io.to(room.code).emit("room:state", serializeRoom(room));
   });
@@ -630,7 +645,6 @@ function shutdown(signal) {
 }
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
-
 
 server.listen(PORT, () => {
   console.log(`[SERVER] IPL Auction Arena running at http://localhost:${PORT}`);
