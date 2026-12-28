@@ -2,20 +2,58 @@
 const socket = io();
 const CATEGORIES = ["Batter", "Wicketkeeper", "All-Rounder", "Bowler"];
 const SET11_STORAGE_KEY = "ipl_auction_set11_v1";
+const USERNAME_STORAGE_KEY = "ipl_auction_username_v1";
+const SESSION_STORAGE_KEY = "ipl_auction_session_v1";
 
 function defaultRulesForPurse(maxPurse = 120) {
   const cap = Number(maxPurse) || 120;
   return [
-    { min: 0.2, max: 2.0, inc: 0.2 },
-    { min: 2.0, max: 5.0, inc: 0.25 },
+    { min: 0.2, max: 1.0, inc: 0.2 },
+    { min: 1.0, max: 5.0, inc: 0.25 },
     { min: 5.0, max: cap, inc: 0.5 },
   ];
 }
 
+function loadSession() {
+  try {
+    return JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveSession(patch) {
+  try {
+    const next = { ...loadSession(), ...patch };
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearSession() {
+  try {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+const savedSession = loadSession();
+const savedUsername = (() => {
+  try {
+    return (localStorage.getItem(USERNAME_STORAGE_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+})();
+
 const clientState = {
   edition: "mega_2025",
-  username: "Player",
-  myTeamId: null,
+  username: savedUsername || savedSession.username || "",
+  sessionToken: savedSession.sessionToken || "",
+  myTeamId: savedSession.teamId || null,
+  pendingInviteCode: null,
   selectedSquadTeamId: null,
   playerFilter: "upcoming",
   room: null,
@@ -34,11 +72,37 @@ const clientState = {
   toastHandle: null,
   panelAnimHandle: null,
   creatingRoom: false,
+  settingsDirty: false,
+  settingsInitializedForRoom: null,
   incrementRules: defaultRulesForPurse(120),
 };
 
 const $ = (id) => document.getElementById(id);
 const fmtCr = (n) => `₹${Number(n || 0).toFixed(2)} Cr`;
+
+function persistUsername(name) {
+  const clean = String(name || "").trim();
+  clientState.username = clean;
+  if ($("input-username")) $("input-username").value = clean;
+  try {
+    if (clean) localStorage.setItem(USERNAME_STORAGE_KEY, clean);
+  } catch {
+    // Ignore storage errors
+  }
+  saveSession({ username: clean });
+}
+
+function requireUsername() {
+  const inputVal = ($("input-username")?.value || "").trim();
+  const name = inputVal || clientState.username.trim();
+  if (!name) {
+    showToast("Please enter your username first.");
+    $("input-username")?.focus();
+    return null;
+  }
+  persistUsername(name);
+  return name;
+}
 
 function showToast(msg) {
   const el = $("toast");
@@ -56,7 +120,8 @@ function setBidLimitAlert(msg) {
   el.classList.toggle("hidden", !msg);
 }
 
-function statusHTML(online) {
+function statusHTML(online, isBot = false) {
+  if (isBot) return `<span class="online-dot is-bot">● Bot</span>`;
   return online
     ? `<span class="online-dot is-online">● Online</span>`
     : `<span class="online-dot is-offline">● Offline</span>`;
@@ -65,15 +130,18 @@ function statusHTML(online) {
 function isHost() {
   const room = clientState.room;
   if (!room) return false;
-  return room.hostSocketId === socket.id || room.host === clientState.username;
+  return (
+    room.hostSocketId === socket.id ||
+    (clientState.username && room.host.toLowerCase() === clientState.username.toLowerCase())
+  );
 }
 
 function getDynamicIncrement(rules, price) {
   const sorted = [...(rules || [])].sort((a, b) => a.min - b.min);
   for (const r of sorted) {
-    if (price >= r.min && price < r.max) return r.inc;
+    if (price >= r.min && price < r.max) return Number(r.inc) || 0.25;
   }
-  return sorted.length ? sorted[sorted.length - 1].inc : 0.25;
+  return sorted.length ? Number(sorted[sorted.length - 1].inc) || 0.5 : 0.25;
 }
 
 function loadSet11Layouts() {
@@ -208,6 +276,7 @@ window.removeRule = (idx) => {
   if (clientState.incrementRules.length <= 1) return;
   clientState.incrementRules.splice(idx, 1);
   renderRulesInto("lobby-increment-rules", "lobby-rule-input");
+  clientState.settingsDirty = false;
   renderRulesInto("increment-rules-container", "rule-input");
 };
 
@@ -226,6 +295,10 @@ function readRulesFrom(inputClass) {
   }
   return [...map.values()];
 }
+
+$("input-username").addEventListener("input", () => {
+  persistUsername($("input-username").value);
+});
 
 $("lobby-max-purse").addEventListener("change", () => {
   const purse = Math.max(20, Math.min(250, Number($("lobby-max-purse").value) || 120));
@@ -260,6 +333,73 @@ function resetCreateButton() {
   const btn = $("btn-create-room");
   if (btn) btn.disabled = false;
 }
+
+function attemptAutoRejoin() {
+  const urlRoom = new URLSearchParams(location.search).get("room")?.trim().toUpperCase();
+  const sess = loadSession();
+  const targetRoom = urlRoom || sess.roomCode;
+  if (!targetRoom) return;
+
+  if (urlRoom && (!clientState.username || !sess.roomCode || sess.roomCode !== urlRoom)) {
+    if (clientState.username) {
+      socket.emit("room:join", {
+        code: urlRoom,
+        username: clientState.username,
+        sessionToken: clientState.sessionToken,
+      });
+    } else {
+      clientState.pendingInviteCode = urlRoom;
+      $("modal-room-code-label").textContent = `Room ${urlRoom}`;
+      $("modal-username-input").value = "";
+      $("modal-username").classList.remove("hidden");
+    }
+    return;
+  }
+
+  if (sess.roomCode) {
+    socket.emit("room:rejoin", {
+      code: sess.roomCode,
+      username: clientState.username || sess.username,
+      sessionToken: clientState.sessionToken || sess.sessionToken,
+    });
+  }
+}
+
+$("btn-cancel-username-modal").onclick = () => {
+  clientState.pendingInviteCode = null;
+  $("modal-username").classList.add("hidden");
+};
+
+$("btn-confirm-username-modal").onclick = () => {
+  const name = ($("modal-username-input").value || "").trim();
+  if (!name) return showToast("Please enter a username.");
+  persistUsername(name);
+  const code = clientState.pendingInviteCode;
+  clientState.pendingInviteCode = null;
+  $("modal-username").classList.add("hidden");
+  if (code) {
+    socket.emit("room:join", {
+      code,
+      username: name,
+      sessionToken: clientState.sessionToken,
+    });
+  }
+};
+
+socket.on("connect", () => {
+  attemptAutoRejoin();
+});
+
+socket.on("room:needUsername", ({ code }) => {
+  clientState.pendingInviteCode = code;
+  $("modal-room-code-label").textContent = `Room ${code}`;
+  $("modal-username-input").value = clientState.username || "";
+  $("modal-username").classList.remove("hidden");
+});
+
+socket.on("room:rejoinFailed", () => {
+  clearSession();
+});
 
 socket.on("connect_error", () => {
   resetCreateButton();
@@ -296,9 +436,13 @@ socket.on("lobby:rooms", (rooms) => {
 });
 
 window.joinRoomByCode = (code) => {
-  const username = $("input-username").value.trim() || "Player";
-  clientState.username = username;
-  socket.emit("room:join", { code, username });
+  const username = requireUsername();
+  if (!username) return;
+  socket.emit("room:join", {
+    code,
+    username,
+    sessionToken: clientState.sessionToken,
+  });
 };
 
 $("btn-lobby-add-rule").onclick = () => {
@@ -317,8 +461,9 @@ $("btn-create-room").onclick = () => {
   if (!socket.connected) {
     return showToast("Disconnected from server. Reconnecting...");
   }
-  const username = $("input-username").value.trim() || "Host";
-  clientState.username = username;
+  const username = requireUsername();
+  if (!username) return;
+
   clientState.incrementRules = readRulesFrom("lobby-rule-input");
   const maxSquad = Math.max(11, Math.min(25, Number($("lobby-max-squad").value) || 25));
   const maxOverseas = Math.max(1, Math.min(8, Number($("lobby-max-os").value) || 8));
@@ -336,6 +481,7 @@ $("btn-create-room").onclick = () => {
   socket.emit("room:create", {
     edition: clientState.edition,
     username,
+    sessionToken: clientState.sessionToken,
     roomType: $("select-room-type").value,
     maxSquad,
     maxOverseas,
@@ -356,7 +502,10 @@ $("btn-copy-link").onclick = () => {
   showToast("Invite link copied to clipboard!");
 };
 
-$("btn-back-lobby").onclick = () => socket.emit("room:leave");
+$("btn-back-lobby").onclick = () => {
+  clearSession();
+  socket.emit("room:leave");
+};
 
 socket.on("room:left", () => {
   resetCreateButton();
@@ -364,22 +513,31 @@ socket.on("room:left", () => {
   clientState.myTeamId = null;
   clientState.selectedMoveKey = null;
   clientState.lastLotKey = null;
+  clientState.settingsDirty = false;
+  clientState.settingsInitializedForRoom = null;
   setBidLimitAlert("");
   $("panel-lot-anim")?.classList.add("hidden");
   $("bid-bar-wrap")?.classList.remove("lot-resolved");
+  const url = new URL(location.href);
+  url.searchParams.delete("room");
+  history.replaceState(null, "", url.toString());
   showView("view-lobby");
 });
 
-socket.on("room:joined", ({ code, teamId }) => {
+socket.on("room:joined", ({ code, teamId, sessionToken }) => {
   resetCreateButton();
+  if (sessionToken) clientState.sessionToken = sessionToken;
   clientState.myTeamId = teamId || null;
+  saveSession({ roomCode: code, teamId: teamId || null, sessionToken: clientState.sessionToken, username: clientState.username });
   const url = new URL(location.href);
   url.searchParams.set("room", code);
   history.replaceState(null, "", url.toString());
 });
 
-socket.on("team:claimed", ({ teamId }) => {
+socket.on("team:claimed", ({ teamId, sessionToken }) => {
+  if (sessionToken) clientState.sessionToken = sessionToken;
   clientState.myTeamId = teamId;
+  saveSession({ teamId, sessionToken: clientState.sessionToken, username: clientState.username });
   showToast(`Joined as ${teamId}!`);
 });
 
@@ -425,8 +583,13 @@ socket.on("room:state", (room) => {
   clientState.room = room;
   clientState.incrementRules = room.incrementRules || clientState.incrementRules;
 
-  const mine = room.teams.find((t) => t.owner === clientState.username && t.online);
-  if (mine) clientState.myTeamId = mine.id;
+  const mine = room.teams.find(
+    (t) => !t.isBot && t.owner && clientState.username && t.owner.toLowerCase() === clientState.username.toLowerCase() && t.online
+  );
+  if (mine) {
+    clientState.myTeamId = mine.id;
+    saveSession({ roomCode: room.code, teamId: mine.id });
+  }
 
   if (room.phase === "WAITING") {
     showView("view-waiting");
@@ -481,39 +644,49 @@ function renderTimerFrame() {
 requestAnimationFrame(renderTimerFrame);
 
 function renderWaiting(room) {
-  $("room-title").textContent = `Room #${room.code}`;
+  $("room-title").textContent = `Room Code: ${room.code}`;
   $("room-meta").textContent = `${room.edition || "Mega Auction 2025"} • ${room.roomType === "public" ? "Public" : "Private"} • Purse: ₹${room.maxPurse}Cr • Max Squad: ${room.maxSquad} • Max OS: ${room.maxOverseas} • Timer: ${room.bidTime}s`;
   $("invite-link-input").value = `${location.origin}${location.pathname}?room=${room.code}`;
 
-  const joinedCount = room.teams.filter((t) => t.owner).length;
+  const joinedCount = room.teams.filter((t) => t.owner || t.isBot).length;
   $("joined-count-badge").textContent = `${joinedCount} / 10 Teams Joined`;
+  const host = isHost();
 
   $("waiting-teams-grid").innerHTML = room.teams
     .map((t) => {
       const isMine = t.id === clientState.myTeamId;
       const cls = `team-tile ${isMine ? "selected" : ""} ${t.owner && !isMine ? "taken" : ""}`;
       const label = t.owner ? t.owner : "Open";
+      let botAction = "";
+      if (host && !t.owner && !t.isBot) {
+        botAction = `<button type="button" class="btn-ghost btn-sm bot-btn" onclick="event.stopPropagation(); addBot('${t.id}')">+ Bot</button>`;
+      } else if (host && t.isBot) {
+        botAction = `<button type="button" class="btn-danger btn-sm bot-btn" onclick="event.stopPropagation(); removeBot('${t.id}')">Remove Bot</button>`;
+      }
       return `
         <div class="${cls}" onclick="claimTeam('${t.id}')">
           <div class="team-code">
             <span class="dot" style="background:${t.color};color:${t.color}"></span>
             <span>${t.id}</span>
-            ${t.owner ? statusHTML(t.online) : ""}
+            ${t.owner ? statusHTML(t.online, t.isBot) : ""}
           </div>
           <div class="muted" style="font-size:0.66rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${label}</div>
+          ${botAction ? `<div style="margin-top:4px;">${botAction}</div>` : ""}
         </div>`;
     })
     .join("");
 
-  const host = isHost();
   $("btn-start-game").classList.toggle("hidden", !host);
   $("btn-start-game").disabled = !host;
 }
 
+window.addBot = (teamId) => socket.emit("bot:add", { teamId });
+window.removeBot = (teamId) => socket.emit("bot:remove", { teamId });
+
 window.claimTeam = (teamId) => {
-  const username = $("input-username").value.trim() || clientState.username || "Manager";
-  clientState.username = username;
-  socket.emit("team:claim", { teamId, username });
+  const username = requireUsername();
+  if (!username) return;
+  socket.emit("team:claim", { teamId, username, sessionToken: clientState.sessionToken });
 };
 
 function requestAuctionStart() {
@@ -531,7 +704,7 @@ $("btn-start-game").onclick = () => {
   if (!room) return showToast("Room state not ready yet.");
   if (!isHost()) return showToast("Only the room host can start the auction.");
   if (!clientState.myTeamId) return showToast("Please pick a team first!");
-  const joinedCount = room.teams.filter((t) => t.owner).length;
+  const joinedCount = room.teams.filter((t) => t.owner || t.isBot).length;
   if (joinedCount < 10) {
     $("modal-warning-text").textContent = `Only ${joinedCount} teams joined. Are you sure you want to start the game?`;
     $("modal-warning").classList.remove("hidden");
@@ -661,6 +834,7 @@ function renderAuction(room) {
   $("btn-top-pause").classList.toggle("hidden", !host);
   $("btn-top-end").classList.toggle("hidden", !host);
   $("btn-top-pause").textContent = room.paused ? "Resume" : "Pause";
+  $("stage-room-code").textContent = `Code: ${room.code}`;
 
   const p = room.currentPlayer;
   const lotKey = p ? `${p.key}-${room.currentIndex}` : null;
@@ -683,7 +857,7 @@ function renderAuction(room) {
   const inc = getDynamicIncrement(room.incrementRules, room.currentBid);
   $("next-inc-label").textContent = room.highestTeamId ? `+${fmtCr(inc)}` : "Base Price";
 
-  const myTeam = room.teams.find((t) => t.id === clientState.myTeamId);
+  const myTeam = room.teams.find((t) => t.id === clientState.myTeamId && !t.isBot);
   const osCount = myTeam ? myTeam.squad.filter((pl) => pl.nationality === "Overseas").length : 0;
   const squadCap = Math.min(room.maxSquad, 25);
   const osCap = Math.min(room.maxOverseas, 8);
@@ -729,7 +903,7 @@ function renderAuction(room) {
     document.documentElement.style.setProperty("--team-glow", glow);
     const teamCode = ht?.id || room.highestTeamId;
     $("current-bid-team").innerHTML = ht
-      ? `<strong>${teamCode}</strong> ${statusHTML(ht.online)}`
+      ? `<strong>${teamCode}</strong> ${statusHTML(ht.online, ht.isBot)}`
       : `<strong>${teamCode}</strong>`;
   } else {
     document.documentElement.style.setProperty("--team-glow", "#38bdf8");
@@ -749,23 +923,31 @@ $("btn-top-pause").onclick = () => socket.emit("auction:pause");
 $("btn-top-end").onclick = () => {
   if (confirm("Are you sure you want to end the auction now?")) socket.emit("auction:end");
 };
-$("btn-back-lobby-summary").onclick = () => socket.emit("room:leave");
+$("btn-back-lobby-summary").onclick = () => {
+  clearSession();
+  socket.emit("room:leave");
+};
 
 function renderAuctionTeams(room) {
+  const onlineCount = room.teams.filter((t) => t.online || t.isBot).length;
+  if ($("squads-online-count")) {
+    $("squads-online-count").textContent = `Online ${onlineCount}/${room.teams.length} Teams`;
+  }
+
   $("auction-teams-grid").innerHTML = room.teams
     .map((t) => {
       const ownerText = t.owner
-        ? `<div class="muted" style="font-size:0.62rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.owner}</div>`
+        ? `<div class="muted" style="font-size:0.6rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.owner}</div>`
         : "";
       return `
       <div class="team-tile" style="border-top: 3px solid ${t.color};" onclick="viewSquad('${t.id}')">
         <div class="team-code">
           <span class="dot" style="background:${t.color};color:${t.color}"></span>
           <span>${t.id}</span>
-          ${statusHTML(t.online)}
         </div>
+        <div style="margin-top:1px;">${statusHTML(t.online, t.isBot)}</div>
         ${ownerText}
-        <div class="muted mono" style="font-size:0.66rem; margin-top:2px;">${fmtCr(t.purse)} • ${t.squad.length}/${room.maxSquad}</div>
+        <div class="muted mono" style="font-size:0.62rem; margin-top:2px;">${fmtCr(t.purse)} • ${t.squad.length}/${room.maxSquad}</div>
       </div>`;
     })
     .join("");
@@ -782,7 +964,7 @@ window.viewSquad = (teamId) => {
   ensureSquadSlots(t);
   const layout = getTeamLayout(room.code, t.id);
   const osCount = t.squad.filter((p) => p.nationality === "Overseas").length;
-  const ownerTag = t.owner ? ` • ${t.owner}` : "";
+  const ownerTag = t.owner ? ` • ${t.owner}${t.isBot ? " [BOT]" : ""}` : "";
   $("squad-view-title").textContent = `${t.name} (${t.id}${ownerTag}) — Purse: ${fmtCr(t.purse)} • OS: ${osCount}/${room.maxOverseas}`;
   if (!t.squad.length) {
     $("squad-view-list").innerHTML = '<span class="muted">No players bought yet.</span>';
@@ -914,11 +1096,12 @@ function renderRoleButtonsHTML(teamId, layout, playerKey) {
 }
 
 function renderSet11(room) {
-  const team = room.teams.find((t) => t.id === clientState.myTeamId);
+  const team = room.teams.find((t) => t.id === clientState.myTeamId && !t.isBot);
   if (!team) {
     $("xi-heading").textContent = "Team - Playing XI";
     $("xi-team-badge").textContent = "Spectator";
     $("btn-download-xi-pdf").disabled = true;
+    $("btn-copy-xi-text").disabled = true;
     $("set11-container").innerHTML = '<p class="muted">Claim a team to manage your Playing 11.</p>';
     return;
   }
@@ -926,6 +1109,7 @@ function renderSet11(room) {
   $("xi-heading").textContent = `${team.name} - Playing XI`;
   $("xi-team-badge").textContent = team.id;
   $("btn-download-xi-pdf").disabled = false;
+  $("btn-copy-xi-text").disabled = false;
   ensureSquadSlots(team);
   const layout = getTeamLayout(room.code, team.id);
 
@@ -993,9 +1177,53 @@ function renderSet11(room) {
   bindSet11DragAndDrop(team);
 }
 
+$("btn-copy-xi-text").onclick = async () => {
+  const room = clientState.room;
+  const team = room?.teams.find((t) => t.id === clientState.myTeamId && !t.isBot);
+  if (!team) return showToast("Claim a team first.");
+
+  ensureSquadSlots(team);
+  const layout = getTeamLayout(room.code, team.id);
+  const lines = [`${team.name} Playing XI`];
+
+  for (let i = 0; i < 11; i++) {
+    const p = team.xiSlots[i];
+    if (p) {
+      const nat = p.nationality === "Overseas" ? "Overseas" : "Indian";
+      lines.push(`${i + 1}. ${p.name}${getRolePlainTags(layout, p.key)} - ${p.role} - ${nat}`);
+    } else {
+      lines.push(`${i + 1}. Empty Slot`);
+    }
+  }
+
+  lines.push("Substitute:");
+  if (!team.subSlots.length) {
+    lines.push("None");
+  } else {
+    team.subSlots.forEach((p, idx) => {
+      const nat = p.nationality === "Overseas" ? "Overseas" : "Indian";
+      lines.push(`Sub${idx + 1} - ${p.name}${getRolePlainTags(layout, p.key)} - ${p.role} - ${nat}`);
+    });
+  }
+
+  const text = lines.join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast("Playing XI & Substitutes copied!");
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    document.body.removeChild(ta);
+    showToast("Playing XI & Substitutes copied!");
+  }
+};
+
 $("btn-download-xi-pdf").onclick = () => {
   const room = clientState.room;
-  const team = room?.teams.find((t) => t.id === clientState.myTeamId);
+  const team = room?.teams.find((t) => t.id === clientState.myTeamId && !t.isBot);
   if (!team) return showToast("Claim a team first to download your Playing 11.");
 
   ensureSquadSlots(team);
@@ -1031,7 +1259,7 @@ $("btn-download-xi-pdf").onclick = () => {
 
     y += 12;
     doc.setFont("helvetica", "bold");
-    doc.text("Substitue:", 40, y);
+    doc.text("Substitute:", 40, y);
     y += 18;
 
     doc.setFont("helvetica", "normal");
@@ -1062,36 +1290,6 @@ $("btn-download-xi-pdf").onclick = () => {
     showToast(`Downloaded ${team.id}-Playing-XI-${room.code}.pdf`);
     return;
   }
-
-  const w = window.open("", "_blank");
-  if (!w) return showToast("Pop-up blocked. Allow pop-ups to export PDF.");
-  const xiRows = team.xiSlots
-    .map((p, i) => {
-      if (!p) return `<li>${i + 1}. Empty Slot</li>`;
-      const nat = p.nationality === "Overseas" ? "Overseas ✈" : "Indian";
-      return `<li>${i + 1}. ${p.name}${getRolePlainTags(layout, p.key)} (${nat})</li>`;
-    })
-    .join("");
-  const subRows = team.subSlots.length
-    ? team.subSlots
-        .map((p) => `<li>${p.name}${getRolePlainTags(layout, p.key)} (${p.nationality === "Overseas" ? "Overseas ✈" : "Indian"})</li>`)
-        .join("")
-    : "<li>None</li>";
-
-  w.document.write(`
-    <html><head><title>${team.name} - Playing XI</title></head><body style="font-family:sans-serif;padding:24px;">
-      <h2>${team.name} - Playing XI</h2>
-      <p>By - ${userName}</p>
-      <ol style="list-style:none;padding-left:0;">${xiRows}</ol>
-      <h3>Substitue:</h3>
-      <ul>${subRows}</ul>
-      <p><strong>Total Amount Spent:</strong> ${fmtCr(totalSpent)}<br>
-      <strong>Amount Left:</strong> ${fmtCr(amountLeft)}<br>
-      <strong>Slots Filled:</strong> ${slotsFilled} / 11</p>
-      <script>window.print();<\/script>
-    </body></html>
-  `);
-  w.document.close();
 };
 
 function movePlayerSlot(team, sourceKey, targetZone, targetPos) {
@@ -1229,6 +1427,12 @@ function bindSet11DragAndDrop(team) {
   });
 }
 
+function isEditingSettingsInput() {
+  const active = document.activeElement;
+  if (!active || !$("tab-settings")) return false;
+  return $("tab-settings").contains(active) && (active.tagName === "INPUT" || active.tagName === "SELECT");
+}
+
 function renderSettings(room) {
   const host = isHost();
   const hasPlayer = Boolean(room.currentPlayer);
@@ -1237,17 +1441,34 @@ function renderSettings(room) {
   $("settings-member-view").classList.toggle("hidden", host);
   $("btn-settings-skip-player").disabled = !host || !hasPlayer;
   $("btn-settings-skip-set").disabled = !host || !hasPlayer;
-  $("setting-bid-time").value = room.bidTime;
-  renderRulesInto("increment-rules-container", "rule-input");
+
   $("readonly-rules-summary").innerHTML = `
     <strong>Current Rules (Host Only):</strong> Timer: <strong>${room.bidTime}s</strong> •
     Increments: ${room.incrementRules.map((r) => `₹${r.min}–${r.max} Cr → +₹${r.inc} Cr`).join(" | ")}
   `;
+
+  // Prevent mobile keyboard dismissal / input clobbering while user is typing
+  if (isEditingSettingsInput() || clientState.settingsDirty) return;
+
+  const isFirstForRoom = clientState.settingsInitializedForRoom !== room.code;
+  if (isFirstForRoom) {
+    clientState.settingsInitializedForRoom = room.code;
+    $("setting-bid-time").value = room.bidTime;
+    renderRulesInto("increment-rules-container", "rule-input");
+  }
 }
+
+$("increment-rules-container").addEventListener("input", () => {
+  clientState.settingsDirty = true;
+});
+$("setting-bid-time").addEventListener("input", () => {
+  clientState.settingsDirty = true;
+});
 
 $("btn-save-timer").onclick = () => {
   const val = Math.max(5, Math.min(25, Number($("setting-bid-time").value) || 15));
   $("setting-bid-time").value = val;
+  clientState.settingsDirty = false;
   socket.emit("settings:update", { bidTime: val });
   showToast(`Timer updated to ${val}s!`);
 };
@@ -1257,11 +1478,15 @@ $("btn-add-rule").onclick = () => {
   const last = clientState.incrementRules[clientState.incrementRules.length - 1];
   const start = last ? last.max : 0;
   clientState.incrementRules.push({ min: start, max: start + 5, inc: 0.5 });
+  clientState.settingsDirty = false;
   renderRulesInto("increment-rules-container", "rule-input");
 };
 
 $("btn-save-rules").onclick = () => {
-  socket.emit("settings:update", { incrementRules: readRulesFrom("rule-input") });
+  const nextRules = readRulesFrom("rule-input");
+  clientState.incrementRules = nextRules;
+  clientState.settingsDirty = false;
+  socket.emit("settings:update", { incrementRules: nextRules });
   showToast("Increment rules saved!");
 };
 
@@ -1426,16 +1651,14 @@ function renderSummary(room) {
       const osCount = t.squad.filter((p) => p.nationality === "Overseas").length;
       const xiFilled = t.xiSlots.filter(Boolean).length;
       const ownerTag = t.owner
-        ? ` <span class="muted" style="font-size:0.78rem;font-weight:600;">(${t.owner})</span>`
+        ? ` <span class="muted" style="font-size:0.78rem;font-weight:600;">(${t.owner}${t.isBot ? " [BOT]" : ""})</span>`
         : "";
 
       let bodyHtml = "";
       if (mode === "playing11") {
         const xiHtml = t.xiSlots
           .map((p, i) => {
-            if (!p) {
-              return `<div class="list-item"><span class="muted">${i + 1}. Empty Slot</span></div>`;
-            }
+            if (!p) return `<div class="list-item"><span class="muted">${i + 1}. Empty Slot</span></div>`;
             const osIcon = p.nationality === "Overseas" ? ' <span class="badge badge-os">✈ OS</span>' : "";
             return `
               <div class="list-item">
@@ -1490,7 +1713,7 @@ function renderSummary(room) {
             <h3 style="margin:0; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               <span class="dot" style="background:${t.color};color:${t.color}"></span>${t.id} — ${t.name}${ownerTag}
             </h3>
-            ${statusHTML(t.online)}
+            ${statusHTML(t.online, t.isBot)}
           </div>
           <div class="row" style="margin-bottom: 10px;">
             <button type="button" class="${mode === "squad" ? "btn-primary" : "btn-ghost"} btn-sm" onclick="setSummaryTeamView('${t.id}','squad')">Squad</button>
@@ -1510,6 +1733,9 @@ function renderSummary(room) {
     .join("");
 }
 
+if ($("input-username") && clientState.username) {
+  $("input-username").value = clientState.username;
+}
 renderRulesInto("lobby-increment-rules", "lobby-rule-input");
 const prefillRoom = new URLSearchParams(location.search).get("room");
 const joinInput = $("input-join-code");

@@ -1,5 +1,6 @@
 // server.js
 import http from "node:http";
+import crypto from "node:crypto";
 import path from "node:path";
 import express from "express";
 import { Server } from "socket.io";
@@ -20,6 +21,11 @@ const STRICT_SET_ORDER = [
   "BA5", "AL5", "WK5", "FA5", "SP5", "UBA5", "UAL5", "UWK5", "UFA5", "USP5",
 ];
 
+const BOT_NAMES = [
+  "AuctionBot Alpha", "TacticalAI", "DraftMaster", "WarRoom Bot",
+  "ScoutEngine", "BidMatrix", "ApexManager", "GridBot", "PitchAI", "DugoutBot",
+];
+
 function getSetRank(setName) {
   const idx = STRICT_SET_ORDER.indexOf(String(setName || "").trim().toUpperCase());
   return idx === -1 ? STRICT_SET_ORDER.length : idx;
@@ -27,8 +33,8 @@ function getSetRank(setName) {
 
 function getDefaultRules(maxPurse = 120) {
   return [
-    { min: 0.2, max: 2.0, inc: 0.2 },
-    { min: 2.0, max: 5.0, inc: 0.25 },
+    { min: 0.2, max: 1.0, inc: 0.2 },
+    { min: 1.0, max: 5.0, inc: 0.25 },
     { min: 5.0, max: Number(maxPurse) || 120, inc: 0.5 },
   ];
 }
@@ -81,6 +87,10 @@ const rooms = new Map();
 
 function makeCode() {
   return `IPL-${Math.floor(1000 + Math.random() * 9000)}`;
+}
+
+function makeToken() {
+  return crypto.randomBytes(12).toString("hex");
 }
 
 function shuffleInPlace(arr) {
@@ -139,6 +149,8 @@ function createRoomObject(socketId, cfg = {}) {
   const bidTime = clampBidTime(cfg.bidTime);
   const maxSquad = clampSquad(cfg.maxSquad);
   const maxOverseas = clampOverseas(cfg.maxOverseas);
+  const hostName = String(cfg.username || "").trim() || "Host";
+  const hostToken = cfg.sessionToken || makeToken();
 
   const players = createAuctionQueue()
     .map((p, idx) => ({
@@ -161,7 +173,8 @@ function createRoomObject(socketId, cfg = {}) {
     code,
     edition: cfg.edition || "mega_2025",
     roomType: cfg.roomType === "private" ? "private" : "public",
-    host: cfg.username || "Host",
+    host: hostName,
+    hostToken,
     hostSocketId: socketId,
     phase: "WAITING",
     maxSquad,
@@ -172,12 +185,16 @@ function createRoomObject(socketId, cfg = {}) {
     timerEndsAt: null,
     timeLeft: bidTime,
     paused: false,
+    resolvingLot: false,
     incrementRules: sanitizeRules(cfg.incrementRules, maxPurse),
     teams: IPL_TEAMS.map((t) => ({
       ...t,
       owner: null,
+      ownerToken: null,
       socketId: null,
       online: false,
+      isBot: false,
+      initialPurse: maxPurse,
       purse: maxPurse,
       squad: [],
     })),
@@ -193,6 +210,7 @@ function createRoomObject(socketId, cfg = {}) {
     activities: [`Room #${code} created.`],
     timerHandle: null,
     nextLotTimeout: null,
+    botTimeout: null,
   };
 }
 
@@ -203,7 +221,7 @@ function publicRoomsSummary() {
       code: r.code,
       edition: "Mega Auction 2025",
       host: r.host,
-      joined: r.teams.filter((t) => t.owner).length,
+      joined: r.teams.filter((t) => t.owner || t.isBot).length,
       phase: r.phase,
     }));
 }
@@ -229,7 +247,7 @@ function serializeRoom(room) {
     timeLeft: room.timeLeft,
     paused: room.paused,
     incrementRules: room.incrementRules,
-    teams: room.teams.map(({ socketId, ...rest }) => rest),
+    teams: room.teams.map(({ socketId, ownerToken, ...rest }) => rest),
     players: room.players,
     totalPlayers: room.players.length,
     currentIndex: room.drawPos,
@@ -250,10 +268,148 @@ function clearRoomTimers(room) {
     clearTimeout(room.nextLotTimeout);
     room.nextLotTimeout = null;
   }
+  if (room.botTimeout) {
+    clearTimeout(room.botTimeout);
+    room.botTimeout = null;
+  }
+}
+
+function computeBotBidCap(room, team, player) {
+  const squad = team.squad || [];
+  const remainingSlots = Math.max(0, room.maxSquad - squad.length);
+  if (remainingSlots <= 0) return -1;
+
+  const osCount = squad.filter((p) => p.nationality === "Overseas").length;
+  if (player.nationality === "Overseas" && osCount >= room.maxOverseas) return -1;
+
+  // Reserve minimum base-price buffer for remaining slots (excluding current lot)
+  const slotsAfterThis = Math.max(0, remainingSlots - 1);
+  const reserveBuffer = slotsAfterThis * 0.2;
+  const maxByPurse = +(team.purse - reserveBuffer).toFixed(2);
+  if (maxByPurse < (Number(player.basePrice) || 0.2)) return -1;
+
+  // Count XI role balances: 4-6 BAT, 3-5 BOW, 1-3 WK, 1-6 AL
+  const xiSample = squad.slice(0, 11);
+  const counts = { Batter: 0, Bowler: 0, Wicketkeeper: 0, "All-Rounder": 0 };
+  for (const p of xiSample) {
+    if (counts[p.role] !== undefined) counts[p.role] += 1;
+  }
+
+  let roleMult = 0.7;
+  if (player.role === "Wicketkeeper") {
+    if (counts.Wicketkeeper === 0) roleMult = 1.35;
+    else if (counts.Wicketkeeper < 3) roleMult = 0.9;
+    else roleMult = 0.35;
+  } else if (player.role === "All-Rounder") {
+    if (counts["All-Rounder"] < 2) roleMult = 1.3;
+    else if (counts["All-Rounder"] <= 6) roleMult = 1.05;
+    else roleMult = 0.45;
+  } else if (player.role === "Batter") {
+    if (counts.Batter < 4) roleMult = 1.25;
+    else if (counts.Batter <= 6) roleMult = 0.95;
+    else roleMult = 0.4;
+  } else if (player.role === "Bowler") {
+    if (counts.Bowler < 3) roleMult = 1.25;
+    else if (counts.Bowler <= 5) roleMult = 1.0;
+    else roleMult = 0.4;
+  }
+
+  const base = Number(player.basePrice) || 0.2;
+  const purseFactor = Math.max(0.45, team.purse / Math.max(1, room.maxPurse));
+  const rawCap = Math.max(base, base * 3.8 * roleMult * purseFactor);
+  return Math.min(maxByPurse, +rawCap.toFixed(2));
+}
+
+function scheduleBotBid(room) {
+  if (room.botTimeout) {
+    clearTimeout(room.botTimeout);
+    room.botTimeout = null;
+  }
+  if (room.phase !== "LIVE" || room.paused || room.resolvingLot || !room.currentPlayer) return;
+
+  const player = room.currentPlayer;
+  const bidAmount = room.highestTeamId ? room.nextBid : room.currentBid;
+
+  const eligibleBots = room.teams.filter((t) => {
+    if (!t.isBot || t.id === room.highestTeamId) return false;
+    if (t.purse < bidAmount) return false;
+    const cap = computeBotBidCap(room, t, player);
+    return cap >= bidAmount;
+  });
+
+  if (!eligibleBots.length) return;
+
+  const delayMs = 900 + Math.floor(Math.random() * 1400);
+  room.botTimeout = setTimeout(() => {
+    if (room.phase !== "LIVE" || room.paused || room.resolvingLot || !room.currentPlayer) return;
+    if (room.currentPlayer.key !== player.key) return;
+
+    const currentReq = room.highestTeamId ? room.nextBid : room.currentBid;
+    const candidates = room.teams.filter((t) => {
+      if (!t.isBot || t.id === room.highestTeamId) return false;
+      if (t.purse < currentReq) return false;
+      return computeBotBidCap(room, t, room.currentPlayer) >= currentReq;
+    });
+    if (!candidates.length) return;
+
+    const bot = candidates[Math.floor(Math.random() * candidates.length)];
+    applyBid(room, bot, currentReq);
+  }, delayMs);
+}
+
+function applyBid(room, team, bidAmount) {
+  if (!room || room.phase !== "LIVE" || room.paused || room.resolvingLot || !room.currentPlayer) {
+    return { ok: false, reason: "Auction is not accepting bids." };
+  }
+  if (room.highestTeamId === team.id) {
+    return { ok: false, reason: "Already highest bidder." };
+  }
+
+  const osCount = team.squad.filter((p) => p.nationality === "Overseas").length;
+  const effectiveSquadCap = Math.min(room.maxSquad, MAX_SQUAD_CAP);
+  const effectiveOsCap = Math.min(room.maxOverseas, MAX_OVERSEAS_CAP);
+
+  if (team.squad.length >= effectiveSquadCap) {
+    return { ok: false, reason: `Max players picked (${effectiveSquadCap}/${effectiveSquadCap}).` };
+  }
+  if (room.currentPlayer.nationality === "Overseas" && osCount >= effectiveOsCap) {
+    return { ok: false, reason: `Max players picked (Overseas limit ${effectiveOsCap}/${effectiveOsCap}).` };
+  }
+  if (team.purse < bidAmount) {
+    return { ok: false, reason: `Insufficient purse (₹${team.purse.toFixed(2)} Cr left).` };
+  }
+
+  room.highestTeamId = team.id;
+  room.currentBid = +Number(bidAmount).toFixed(2);
+  const inc = getDynamicIncrement(room.incrementRules, room.currentBid, room.maxPurse);
+  room.nextBid = +(room.currentBid + inc).toFixed(2);
+
+  const now = Date.now();
+  const maxMs = room.bidTime * 1000;
+  const currentRemMs = room.timerEndsAt
+    ? Math.max(0, room.timerEndsAt - now)
+    : (room.timeLeft || 0) * 1000;
+  const ratio = getRecoveryRatio(room.bidTime);
+  const addMs = Math.round(maxMs * ratio);
+  const newRemMs = Math.min(maxMs, currentRemMs + addMs);
+  const actualAddedMs = Math.max(0, newRemMs - currentRemMs);
+
+  room.timerEndsAt = now + newRemMs;
+  room.timerDurationMs = maxMs;
+  room.timeLeft = +(newRemMs / 1000).toFixed(2);
+
+  room.activities.push(
+    `<strong>${team.id}</strong>${team.isBot ? " [BOT]" : ""} bid ₹${room.currentBid.toFixed(2)} Cr for <strong>${room.currentPlayer.name}</strong> (+${(actualAddedMs / 1000).toFixed(2)}s)`
+  );
+
+  io.to(room.code).emit("room:state", serializeRoom(room));
+  scheduleBotBid(room);
+  return { ok: true };
 }
 
 function startNextLotFromDraw(room, pos) {
   clearRoomTimers(room);
+  room.resolvingLot = false;
 
   while (pos < room.drawOrder.length) {
     const candidateIdx = room.drawOrder[pos];
@@ -286,10 +442,11 @@ function startNextLotFromDraw(room, pos) {
   room.timeLeft = room.bidTime;
 
   io.to(room.code).emit("room:state", serializeRoom(room));
+  scheduleBotBid(room);
 
   room.timerHandle = setInterval(() => {
-    if (room.paused || room.phase !== "LIVE") return;
-    const remMs = Math.max(0, room.timerEndsAt - Date.now());
+    if (room.paused || room.phase !== "LIVE" || room.resolvingLot) return;
+    const remMs = room.timerEndsAt ? Math.max(0, room.timerEndsAt - Date.now()) : 0;
     room.timeLeft = +(remMs / 1000).toFixed(1);
     io.to(room.code).emit("auction:tick", {
       timeLeft: room.timeLeft,
@@ -297,13 +454,19 @@ function startNextLotFromDraw(room, pos) {
       paused: room.paused,
     });
     if (remMs <= 0) resolveCurrentLot(room);
-  }, 500);
+  }, 400);
 }
 
 function resolveCurrentLot(room) {
+  if (room.resolvingLot) return;
+  room.resolvingLot = true;
   clearRoomTimers(room);
+
   const player = room.currentPlayer;
-  if (!player) return;
+  if (!player) {
+    room.resolvingLot = false;
+    return;
+  }
 
   room.resolvedCounter += 1;
   player.resolvedSeq = room.resolvedCounter;
@@ -312,13 +475,12 @@ function resolveCurrentLot(room) {
     ? room.teams.find((t) => t.id === room.highestTeamId)
     : null;
 
-  if (winner) {
-    const price = Number(room.currentBid);
+  if (winner && player.status !== "sold") {
+    const price = +Number(room.currentBid).toFixed(2);
     player.status = "sold";
     player.teamId = winner.id;
     player.soldPrice = price;
 
-    winner.purse = +(winner.purse - price).toFixed(2);
     winner.squad.push({
       key: player.key,
       id: player.id,
@@ -330,8 +492,12 @@ function resolveCurrentLot(room) {
       price,
     });
 
+    // Atomic purse reconciliation from initialPurse minus squad total
+    const totalSpent = winner.squad.reduce((sum, item) => sum + Number(item.price || 0), 0);
+    winner.purse = +Math.max(0, (winner.initialPurse ?? room.maxPurse) - totalSpent).toFixed(2);
+
     room.activities.push(
-      `SOLD: <strong>${player.name}</strong> to <strong>${winner.id}</strong> for ₹${price.toFixed(2)} Cr`
+      `SOLD: <strong>${player.name}</strong> to <strong>${winner.id}</strong>${winner.isBot ? " [BOT]" : ""} for ₹${price.toFixed(2)} Cr`
     );
     io.to(room.code).emit("auction:gavel", {
       isSold: true,
@@ -339,7 +505,7 @@ function resolveCurrentLot(room) {
       detail: `${player.name} → ${winner.id} (₹${price.toFixed(2)} Cr)`,
       color: winner.color,
     });
-  } else {
+  } else if (!winner) {
     player.status = "unsold";
     room.activities.push(`UNSOLD: <strong>${player.name}</strong>`);
     io.to(room.code).emit("auction:gavel", {
@@ -351,13 +517,18 @@ function resolveCurrentLot(room) {
   }
 
   io.to(room.code).emit("room:state", serializeRoom(room));
+  const nextPos = room.drawPos + 1;
   room.nextLotTimeout = setTimeout(() => {
-    if (room.phase === "LIVE") startNextLotFromDraw(room, room.drawPos + 1);
+    if (room.phase === "LIVE") startNextLotFromDraw(room, nextPos);
   }, 1450);
 }
 
 function isSocketHost(room, socket) {
-  if (room.hostSocketId !== socket.id && socket.data.username === room.host) {
+  if (socket.data.sessionToken && room.hostToken && socket.data.sessionToken === room.hostToken) {
+    room.hostSocketId = socket.id;
+    return true;
+  }
+  if (room.hostSocketId !== socket.id && socket.data.username && socket.data.username === room.host) {
     room.hostSocketId = socket.id;
   }
   return room.hostSocketId === socket.id;
@@ -368,42 +539,103 @@ io.on("connection", (socket) => {
   socket.on("ping:check", (sentAt, cb) => cb?.(sentAt));
 
   socket.on("room:create", (cfg = {}) => {
-    const room = createRoomObject(socket.id, cfg);
+    const username = String(cfg.username || "").trim();
+    if (!username) return socket.emit("error:msg", "Username is required to create a room.");
+
+    const sessionToken = cfg.sessionToken || makeToken();
+    const room = createRoomObject(socket.id, { ...cfg, username, sessionToken });
     rooms.set(room.code, room);
     socket.join(room.code);
     socket.data.roomCode = room.code;
-    socket.data.username = cfg.username || "Host";
-    socket.emit("room:joined", { code: room.code, teamId: null });
+    socket.data.username = username;
+    socket.data.sessionToken = sessionToken;
+
+    socket.emit("room:joined", { code: room.code, teamId: null, sessionToken });
     io.to(room.code).emit("room:state", serializeRoom(room));
     broadcastLobby();
   });
 
-  socket.on("room:join", ({ code, username } = {}) => {
+  socket.on("room:join", ({ code, username, sessionToken } = {}) => {
     const normalized = String(code || "").trim().toUpperCase();
     const room = rooms.get(normalized);
     if (!room) return socket.emit("error:msg", `Room #${normalized} not found.`);
 
+    const cleanName = String(username || "").trim();
+    const token = sessionToken || makeToken();
+
+    // Check if rejoining an existing claimed team via token or name
+    const existing =
+      (sessionToken && room.teams.find((t) => !t.isBot && t.ownerToken === sessionToken)) ||
+      (cleanName && room.teams.find((t) => !t.isBot && t.owner?.toLowerCase() === cleanName.toLowerCase()));
+
+    if (!existing && !cleanName) {
+      return socket.emit("room:needUsername", { code: room.code });
+    }
+
     socket.join(room.code);
     socket.data.roomCode = room.code;
-    socket.data.username = username || "Player";
-    if (socket.data.username === room.host) room.hostSocketId = socket.id;
+    socket.data.username = existing?.owner || cleanName;
+    socket.data.sessionToken = existing?.ownerToken || token;
 
-    const existing = room.teams.find((t) => t.owner === socket.data.username);
+    if (
+      (socket.data.sessionToken && socket.data.sessionToken === room.hostToken) ||
+      (socket.data.username && socket.data.username.toLowerCase() === room.host.toLowerCase())
+    ) {
+      room.hostSocketId = socket.id;
+      room.hostToken = socket.data.sessionToken;
+    }
+
+    if (existing) {
+      existing.owner = cleanName || existing.owner;
+      existing.ownerToken = socket.data.sessionToken;
+      existing.socketId = socket.id;
+      existing.online = true;
+      socket.emit("room:joined", { code: room.code, teamId: existing.id, sessionToken: existing.ownerToken });
+    } else {
+      socket.emit("room:joined", { code: room.code, teamId: null, sessionToken: socket.data.sessionToken });
+    }
+
+    io.to(room.code).emit("room:state", serializeRoom(room));
+    broadcastLobby();
+  });
+
+  socket.on("room:rejoin", ({ code, username, sessionToken } = {}) => {
+    const normalized = String(code || "").trim().toUpperCase();
+    const room = rooms.get(normalized);
+    if (!room) return socket.emit("room:rejoinFailed", { code: normalized });
+
+    socket.join(room.code);
+    socket.data.roomCode = room.code;
+    socket.data.username = String(username || "").trim() || room.host;
+    socket.data.sessionToken = sessionToken || makeToken();
+
+    if (sessionToken && sessionToken === room.hostToken) {
+      room.hostSocketId = socket.id;
+    }
+
+    const existing =
+      (sessionToken && room.teams.find((t) => !t.isBot && t.ownerToken === sessionToken)) ||
+      (socket.data.username &&
+        room.teams.find((t) => !t.isBot && t.owner?.toLowerCase() === socket.data.username.toLowerCase()));
+
     if (existing) {
       existing.socketId = socket.id;
       existing.online = true;
-      socket.emit("room:joined", { code: room.code, teamId: existing.id });
+      existing.ownerToken = socket.data.sessionToken;
+      socket.emit("room:joined", { code: room.code, teamId: existing.id, sessionToken: existing.ownerToken });
     } else {
-      socket.emit("room:joined", { code: room.code, teamId: null });
+      socket.emit("room:joined", { code: room.code, teamId: null, sessionToken: socket.data.sessionToken });
     }
+
     io.to(room.code).emit("room:state", serializeRoom(room));
+    broadcastLobby();
   });
 
   socket.on("room:leave", () => {
     const room = rooms.get(socket.data.roomCode);
     if (!room) return socket.emit("room:left");
     const team = room.teams.find((t) => t.socketId === socket.id);
-    if (team) {
+    if (team && !team.isBot) {
       team.socketId = null;
       team.online = false;
     }
@@ -414,32 +646,88 @@ io.on("connection", (socket) => {
     broadcastLobby();
   });
 
-  socket.on("team:claim", ({ teamId, username } = {}) => {
+  socket.on("team:claim", ({ teamId, username, sessionToken } = {}) => {
     const room = rooms.get(socket.data.roomCode);
     if (!room) return;
+    const claimName = String(username || socket.data.username || "").trim();
+    if (!claimName) return socket.emit("error:msg", "Please enter your username first.");
+
     const team = room.teams.find((t) => t.id === teamId);
     if (!team) return;
+    if (team.isBot) return socket.emit("error:msg", `${teamId} is currently controlled by a Bot.`);
     if (team.owner && team.socketId && team.socketId !== socket.id && team.online) {
       return socket.emit("error:msg", `${teamId} is already claimed by ${team.owner}.`);
     }
 
     for (const t of room.teams) {
-      if (t.socketId === socket.id && t.id !== team.id) {
+      if (t.socketId === socket.id && t.id !== team.id && !t.isBot) {
         t.owner = null;
+        t.ownerToken = null;
         t.socketId = null;
         t.online = false;
       }
     }
 
-    const claimName = username || socket.data.username || "Manager";
+    const token = sessionToken || socket.data.sessionToken || makeToken();
     socket.data.username = claimName;
-    if (claimName === room.host) room.hostSocketId = socket.id;
+    socket.data.sessionToken = token;
+    if (token === room.hostToken || claimName.toLowerCase() === room.host.toLowerCase()) {
+      room.hostSocketId = socket.id;
+      room.hostToken = token;
+    }
 
     team.owner = claimName;
+    team.ownerToken = token;
     team.socketId = socket.id;
     team.online = true;
 
-    socket.emit("team:claimed", { teamId: team.id });
+    socket.emit("team:claimed", { teamId: team.id, sessionToken: token });
+    io.to(room.code).emit("room:state", serializeRoom(room));
+    broadcastLobby();
+  });
+
+  socket.on("bot:add", ({ teamId } = {}) => {
+    const room = rooms.get(socket.data.roomCode);
+    if (!room || !isSocketHost(room, socket)) {
+      return socket.emit("error:msg", "Only the host can add bots.");
+    }
+    const team = room.teams.find((t) => t.id === teamId);
+    if (!team) return;
+    if (team.owner || team.isBot) {
+      return socket.emit("error:msg", `${teamId} is already occupied.`);
+    }
+
+    const usedNames = new Set(room.teams.filter((t) => t.isBot).map((t) => t.owner));
+    const botName = BOT_NAMES.find((n) => !usedNames.has(n)) || `Bot-${team.id}`;
+
+    team.isBot = true;
+    team.owner = botName;
+    team.ownerToken = null;
+    team.socketId = null;
+    team.online = true;
+
+    room.activities.push(`Host added <strong>${botName}</strong> to <strong>${team.id}</strong>.`);
+    io.to(room.code).emit("room:state", serializeRoom(room));
+    broadcastLobby();
+    if (room.phase === "LIVE") scheduleBotBid(room);
+  });
+
+  socket.on("bot:remove", ({ teamId } = {}) => {
+    const room = rooms.get(socket.data.roomCode);
+    if (!room || !isSocketHost(room, socket) || room.phase !== "WAITING") {
+      return socket.emit("error:msg", "Bots can only be removed by the host before starting.");
+    }
+    const team = room.teams.find((t) => t.id === teamId);
+    if (!team || !team.isBot) return;
+
+    const oldName = team.owner;
+    team.isBot = false;
+    team.owner = null;
+    team.ownerToken = null;
+    team.socketId = null;
+    team.online = false;
+
+    room.activities.push(`Host removed <strong>${oldName}</strong> from <strong>${team.id}</strong>.`);
     io.to(room.code).emit("room:state", serializeRoom(room));
     broadcastLobby();
   });
@@ -517,48 +805,12 @@ io.on("connection", (socket) => {
     const room = rooms.get(socket.data.roomCode);
     if (!room || room.phase !== "LIVE" || room.paused || !room.currentPlayer) return;
 
-    const team = room.teams.find((t) => t.socketId === socket.id);
+    const team = room.teams.find((t) => t.socketId === socket.id && !t.isBot);
     if (!team || room.highestTeamId === team.id) return;
 
     const bidAmount = room.highestTeamId ? room.nextBid : room.currentBid;
-    const osCount = team.squad.filter((p) => p.nationality === "Overseas").length;
-    const effectiveSquadCap = Math.min(room.maxSquad, MAX_SQUAD_CAP);
-    const effectiveOsCap = Math.min(room.maxOverseas, MAX_OVERSEAS_CAP);
-
-    if (team.squad.length >= effectiveSquadCap) {
-      return socket.emit("bid:alert", `Max players picked (${effectiveSquadCap}/${effectiveSquadCap}).`);
-    }
-    if (room.currentPlayer.nationality === "Overseas" && osCount >= effectiveOsCap) {
-      return socket.emit("bid:alert", `Max players picked (Overseas limit ${effectiveOsCap}/${effectiveOsCap}).`);
-    }
-    if (team.purse < bidAmount) {
-      return socket.emit("bid:alert", `Insufficient purse (₹${team.purse.toFixed(2)} Cr left).`);
-    }
-
-    room.highestTeamId = team.id;
-    room.currentBid = bidAmount;
-    const inc = getDynamicIncrement(room.incrementRules, room.currentBid, room.maxPurse);
-    room.nextBid = +(room.currentBid + inc).toFixed(2);
-
-    const now = Date.now();
-    const maxMs = room.bidTime * 1000;
-    const currentRemMs = room.timerEndsAt
-      ? Math.max(0, room.timerEndsAt - now)
-      : (room.timeLeft || 0) * 1000;
-    const ratio = getRecoveryRatio(room.bidTime);
-    const addMs = Math.round(maxMs * ratio);
-    const newRemMs = Math.min(maxMs, currentRemMs + addMs);
-    const actualAddedMs = Math.max(0, newRemMs - currentRemMs);
-
-    room.timerEndsAt = now + newRemMs;
-    room.timerDurationMs = maxMs;
-    room.timeLeft = +(newRemMs / 1000).toFixed(2);
-
-    room.activities.push(
-      `<strong>${team.id}</strong> bid ₹${bidAmount.toFixed(2)} Cr for <strong>${room.currentPlayer.name}</strong> (+${(actualAddedMs / 1000).toFixed(2)}s)`
-    );
-
-    io.to(room.code).emit("room:state", serializeRoom(room));
+    const res = applyBid(room, team, bidAmount);
+    if (!res.ok) socket.emit("bid:alert", res.reason);
   });
 
   socket.on("auction:pause", () => {
@@ -568,9 +820,14 @@ io.on("connection", (socket) => {
       room.paused = true;
       room.timeLeft = Math.max(0, +((room.timerEndsAt - Date.now()) / 1000).toFixed(1));
       room.timerEndsAt = null;
+      if (room.botTimeout) {
+        clearTimeout(room.botTimeout);
+        room.botTimeout = null;
+      }
     } else {
       room.paused = false;
       room.timerEndsAt = Date.now() + room.timeLeft * 1000;
+      scheduleBotBid(room);
     }
     io.to(room.code).emit("room:state", serializeRoom(room));
   });
@@ -626,7 +883,7 @@ io.on("connection", (socket) => {
     const room = rooms.get(socket.data.roomCode);
     if (!room) return;
     const team = room.teams.find((t) => t.socketId === socket.id);
-    if (team) {
+    if (team && !team.isBot) {
       team.socketId = null;
       team.online = false;
     }

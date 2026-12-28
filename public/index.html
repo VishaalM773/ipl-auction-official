@@ -44,8 +44,8 @@
         <h2>2. Player Details &amp; Room Privacy</h2>
         <div class="grid-2">
           <div>
-            <label for="input-username">Your Username</label>
-            <input type="text" id="input-username" placeholder="e.g. ViratFan18" maxlength="20" />
+            <label for="input-username">Your Username (Required)</label>
+            <input type="text" id="input-username" placeholder="e.g. ViratFan18" maxlength="20" required />
           </div>
           <div>
             <label for="select-room-type">Room Privacy</label>
@@ -58,8 +58,8 @@
       </div>
 
       <div class="card">
-        <h2>3. Auction Rules &amp; Pre-Game Settings</h2>
-        <div class="grid-4" style="margin-bottom: 14px;">
+        <h2>3. Create a New Room</h2>
+        <div class="grid-4" style="margin-bottom: 12px;">
           <div>
             <label for="lobby-max-squad">Max Players / Squad (max 25)</label>
             <input type="number" id="lobby-max-squad" value="25" min="11" max="25" />
@@ -84,10 +84,16 @@
         </div>
         <div id="lobby-increment-rules"></div>
 
-        <div class="row" style="margin-top: 14px;">
+        <div class="row" style="margin-top: 12px;">
           <button class="btn-primary" id="btn-create-room">Create Room with These Rules</button>
-          <input type="text" id="input-join-code" placeholder="Enter room code (e.g. IPL-4829)" style="max-width: 220px;" />
-          <button class="btn-ghost" id="btn-join-room">Join with Code</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>4. Join with Room Code</h2>
+        <div class="row">
+          <input type="text" id="input-join-code" placeholder="Enter Room Code (e.g. IPL-4450)" style="max-width: 260px;" />
+          <button class="btn-success" id="btn-join-room">Join Room</button>
         </div>
       </div>
 
@@ -101,7 +107,7 @@
       <div class="card hero-card">
         <div class="row" style="justify-content: space-between;">
           <div>
-            <h1 id="room-title">Room #IPL-0000</h1>
+            <h1 id="room-title">Room Code: IPL-0000</h1>
             <p class="muted" id="room-meta">Public Room • Waiting for players</p>
           </div>
           <span class="badge badge-ind" id="joined-count-badge">0 / 10 Teams Joined</span>
@@ -115,7 +121,7 @@
 
       <div class="card">
         <h2>Pick Your Official IPL Team</h2>
-        <p class="muted">Online status appears beside each claimed team. Click any available team to join.</p>
+        <p class="muted">Online status appears beside each team. Host can add bots to empty teams if desired.</p>
         <div class="teams-grid" id="waiting-teams-grid"></div>
 
         <div class="row" style="margin-top: 16px; justify-content: flex-end;">
@@ -130,6 +136,7 @@
         <div class="stage-top">
           <div class="row">
             <span class="set-chip mono" id="stage-set">M1</span>
+            <span class="badge mono" id="stage-room-code">Code: IPL-0000</span>
             <span class="muted">Player <strong class="mono" style="color:#fff;" id="stage-num">1 / 318</strong></span>
           </div>
           <div class="row top-controls">
@@ -218,7 +225,10 @@
         </div>
 
         <div id="tab-squads" class="tab-panel">
-          <p class="muted" style="margin-bottom: 8px;">Click teams to view their Squad .</p>
+          <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+            <p class="muted" style="margin: 0;">Click teams to view their Squad.</p>
+            <span class="badge badge-sold mono" id="squads-online-count">Online 0/10 Teams</span>
+          </div>
           <div class="teams-grid" id="auction-teams-grid"></div>
           <div id="selected-squad-view" class="card" style="margin-top: 12px; margin-bottom: 0; background: rgba(5, 9, 18, 0.76);">
             <h3 id="squad-view-title">Select a team above</h3>
@@ -239,6 +249,7 @@
           <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
             <h3 id="xi-heading" style="margin: 0;">Team - Playing XI</h3>
             <div class="row">
+              <button class="btn-ghost btn-sm" id="btn-copy-xi-text" title="Copy Playing 11 & Substitutes as text">Copy 11</button>
               <button class="icon-btn" id="btn-download-xi-pdf" title="Download Playing 11 as PDF">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -251,7 +262,7 @@
             </div>
           </div>
           <p class="muted" style="margin-bottom: 10px;">
-            Position your players(1-11) and substitutes, and assign <strong>C</strong>, <strong>VC</strong>, and <strong>WK</strong>.
+            Position your players (1–11) and substitutes, and assign <strong>C</strong>, <strong>VC</strong>, and <strong>WK</strong>.
           </p>
           <div id="set11-container"></div>
         </div>
@@ -326,6 +337,18 @@
       <div class="summary-grid" id="summary-teams-grid"></div>
     </section>
 
+  </div>
+
+  <div id="modal-username" class="modal-backdrop hidden">
+    <div class="modal" style="max-width: 400px;">
+      <h2>Enter Your Username</h2>
+      <p class="muted" style="margin-bottom: 10px;">Required to enter <strong id="modal-room-code-label">this room</strong>.</p>
+      <input type="text" id="modal-username-input" placeholder="e.g. ViratFan18" maxlength="20" style="margin-bottom: 12px;" />
+      <div class="row" style="justify-content: flex-end;">
+        <button class="btn-ghost" id="btn-cancel-username-modal">Cancel</button>
+        <button class="btn-primary" id="btn-confirm-username-modal">Continue</button>
+      </div>
+    </div>
   </div>
 
   <div id="modal-players" class="modal-backdrop hidden">

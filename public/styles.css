@@ -628,3 +628,31 @@ button:disabled {
   .tab-btn { padding: 10px 8px; font-size: 0.86rem; }
   .toast { left: auto; right: 20px; bottom: 20px; max-width: 360px; }
 }
+.is-bot {
+  color: #38bdf8;
+}
+
+.bot-btn {
+  min-height: 24px;
+  padding: 2px 7px;
+  font-size: 0.64rem;
+}
+
+/* 4 teams per row on mobile in Squads tab so online status stays visible */
+#auction-teams-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+#auction-teams-grid .online-dot {
+  display: inline-block;
+  font-size: 0.56rem;
+}
+
+@media (min-width: 860px) {
+  #auction-teams-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
