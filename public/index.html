@@ -3,45 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IPL Auction Arena — Broadcast Edition</title>
+  <title>IPL Auction Arena — Mega Auction 2025</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Space+Grotesk:wght@500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@600;700;800&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="app">
+  <div class="stadium-bg" aria-hidden="true"></div>
 
+  <div class="app">
+    <!-- LOBBY -->
     <section id="view-lobby">
       <div class="card hero-card">
+        <div class="hero-eyebrow">OFFICIAL BROADCAST CONSOLE • MEGA AUCTION 2025</div>
         <h1>🏏 IPL Auction Arena</h1>
-        <p class="muted">Broadcast-grade live auction room • Real-time purses &amp; Playing XI builder.</p>
+        <p class="muted">Live war-room bidding, real-time purses, dynamic increments &amp; Playing XI builder.</p>
       </div>
 
       <div class="card">
-        <h2>1. Auction Edition</h2>
-        <div class="edition-grid">
-          <div class="edition-card active" data-edition="mega_2025" id="edition-mega">
-            <div class="edition-title">
-              <span>Mega Auction 2025</span>
-              <span class="badge badge-sold">Live</span>
-            </div>
-            <p class="muted" style="margin-top:6px;">Full official bidding auction in strict IPL set order with purses, dynamic increments, and Playing XI.</p>
-          </div>
-
-          <div class="edition-card coming-soon" data-edition="draft_2025" id="edition-draft">
-            <div class="edition-title">
-              <span>Mega Auction Drafting Edition 2025</span>
-              <span class="pill-soon">Coming Soon</span>
-            </div>
-            <p class="muted" style="margin-top:6px;">Draft-based format is still in development and not yet available.</p>
-          </div>
+        <div class="section-head">
+          <h2>Player Identity &amp; Room Privacy</h2>
         </div>
-        <div id="edition-notice" class="muted" style="color: var(--gold);"></div>
-      </div>
-
-      <div class="card">
-        <h2>2. Player Details &amp; Room Privacy</h2>
         <div class="grid-2">
           <div>
             <label for="input-username">Your Username (Required)</label>
@@ -58,14 +41,16 @@
       </div>
 
       <div class="card">
-        <h2>3. Create a New Room</h2>
-        <div class="grid-4" style="margin-bottom: 12px;">
+        <div class="section-head">
+          <h2>Create a New Auction Room</h2>
+        </div>
+        <div class="grid-4" style="margin-bottom: 14px;">
           <div>
-            <label for="lobby-max-squad">Max Players / Squad (max 25)</label>
+            <label for="lobby-max-squad">Max Squad (11–25)</label>
             <input type="number" id="lobby-max-squad" value="25" min="11" max="25" />
           </div>
           <div>
-            <label for="lobby-max-os">Max Overseas (max 8)</label>
+            <label for="lobby-max-os">Max Overseas (1–8)</label>
             <input type="number" id="lobby-max-os" value="8" min="1" max="8" />
           </div>
           <div>
@@ -73,27 +58,27 @@
             <input type="number" id="lobby-max-purse" value="120" min="20" max="250" />
           </div>
           <div>
-            <label for="lobby-bid-time">Bid Timer (5–25 sec)</label>
+            <label for="lobby-bid-time">Bid Timer (5–25s)</label>
             <input type="number" id="lobby-bid-time" value="15" min="5" max="25" />
           </div>
         </div>
 
-        <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
+        <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
           <label style="margin: 0;">Pre-Set Bid Increment Rules (₹ Cr)</label>
-          <button class="btn-ghost btn-sm" id="btn-lobby-add-rule">+ Add Range Rule</button>
+          <button class="btn-ghost btn-sm" id="btn-lobby-add-rule" type="button">+ Add Rule</button>
         </div>
         <div id="lobby-increment-rules"></div>
 
-        <div class="row" style="margin-top: 12px;">
-          <button class="btn-primary" id="btn-create-room">Create Room with These Rules</button>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn-primary btn-lg" id="btn-create-room" type="button">Launch Auction Room</button>
         </div>
       </div>
 
       <div class="card">
-        <h2>4. Join with Room Code</h2>
-        <div class="row">
-          <input type="text" id="input-join-code" placeholder="Enter Room Code (e.g. IPL-4450)" style="max-width: 260px;" />
-          <button class="btn-success" id="btn-join-room">Join Room</button>
+        <h2>Join with Room Code</h2>
+        <div class="row" style="margin-top: 10px;">
+          <input type="text" id="input-join-code" placeholder="e.g. IPL-5327" style="max-width: 340px;" />
+          <button class="btn-success" id="btn-join-room" type="button">Join Room</button>
         </div>
       </div>
 
@@ -103,6 +88,7 @@
       </div>
     </section>
 
+    <!-- WAITING ROOM -->
     <section id="view-waiting" class="hidden">
       <div class="card hero-card">
         <div class="row" style="justify-content: space-between;">
@@ -115,47 +101,53 @@
 
         <div class="row" style="margin-top: 12px;">
           <input type="text" id="invite-link-input" readonly />
-          <button class="btn-ghost" id="btn-copy-link">Copy Link</button>
+          <button class="btn-ghost" id="btn-copy-link" type="button">Copy Link</button>
         </div>
       </div>
 
       <div class="card">
-        <h2>Pick Your Official IPL Team</h2>
+        <h2>Pick Your Official IPL Franchise</h2>
         <p class="muted">Online status appears beside each team. Host can add bots to empty teams if desired.</p>
         <div class="teams-grid" id="waiting-teams-grid"></div>
 
         <div class="row" style="margin-top: 16px; justify-content: flex-end;">
-          <button class="btn-ghost" id="btn-back-lobby">Leave Room</button>
-          <button class="btn-success" id="btn-start-game">Start Auction</button>
+          <button class="btn-ghost" id="btn-back-lobby" type="button">Leave Room</button>
+          <button class="btn-success" id="btn-start-game" type="button">Start Auction</button>
         </div>
       </div>
     </section>
 
+    <!-- LIVE AUCTION -->
     <section id="view-auction" class="hidden">
-      <div class="card hero-card">
+      <div class="card hero-card stage-card">
         <div class="stage-top">
-          <div class="row">
+          <div class="stage-meta">
             <span class="set-chip mono" id="stage-set">M1</span>
-            <span class="badge mono" id="stage-room-code">Code: IPL-0000</span>
-            <span class="muted">Player <strong class="mono" style="color:#fff;" id="stage-num">1 / 318</strong></span>
+            <span class="badge mono" id="stage-room-code">IPL-0000</span>
+            <span class="muted mono" id="stage-num">1 / 318</span>
           </div>
-          <div class="row top-controls">
-            <button class="btn-warning btn-sm" id="btn-top-pause">Pause</button>
-            <button class="btn-ghost btn-sm" id="btn-buzzer-toggle" title="Alert buzzer below 5s">🔔 ON</button>
-            <button class="btn-danger btn-sm" id="btn-top-end">End</button>
+          <div class="top-controls">
+            <button class="btn-warning btn-sm" id="btn-top-pause" type="button">Pause</button>
+            <button class="btn-ghost btn-sm" id="btn-buzzer-toggle" type="button" title="Alert buzzer below 5s">🔔 ON</button>
+            <button class="btn-danger btn-sm" id="btn-top-end" type="button">End</button>
             <span class="ping-pill mono" id="ping-indicator">● -- ms</span>
           </div>
         </div>
 
         <div class="player-header-row">
-          <div class="row" style="align-items: baseline;">
+          <div class="player-title-wrap">
             <div class="player-name" id="stage-name">Player Name</div>
             <div class="player-meta-inline" id="stage-country-age">(India • Age: 28)</div>
           </div>
-          <button class="btn-primary btn-sm" id="btn-open-players-drawer">📋 Players List</button>
+          <button class="btn-primary btn-sm roster-btn" id="btn-open-players-drawer" type="button" title="Open Players Roster">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 6h16M4 12h16M4 18h10"></path>
+            </svg>
+            List
+          </button>
         </div>
 
-        <div class="row">
+        <div class="row player-tags">
           <span class="badge" id="stage-nat">IND</span>
           <span class="badge" id="stage-role">Batter</span>
           <span class="muted">Base Price: <strong class="mono" id="stage-base" style="color:var(--gold);">₹2.00 Cr</strong></span>
@@ -169,22 +161,22 @@
 
           <div class="bid-bar">
             <div class="bid-side-left">
-              <div class="muted">Current Bid Price</div>
+              <div class="bid-with-label">Current Bid</div>
               <div class="bid-price mono" id="current-bid-price">₹2.00 Cr</div>
-              <div class="muted" style="font-size: 0.72rem;">Next: <strong class="mono" id="next-inc-label" style="color: var(--accent);">Base Price</strong></div>
-            </div>
-
-            <div>
-              <button id="btn-bid" class="mono">BID ₹2.00 Cr</button>
-              <div class="muted" style="margin-top: 5px; font-size: 0.74rem;">
-                Your Team: <strong id="my-team-label" style="color:#fff;">-</strong>
-              </div>
+              <span class="sr-only" id="next-inc-label">Base</span>
             </div>
 
             <div class="bid-side-right">
               <div class="bid-with-label">Bid With</div>
               <div class="bid-team-name" id="current-bid-team">—</div>
               <div class="timer-pill mono" id="timer-display">15.0s</div>
+            </div>
+
+            <div class="bid-cta-wrap">
+              <button id="btn-bid" class="mono" type="button">BID ₹2.00 Cr</button>
+              <div class="muted bid-team-sub">
+                Your Team: <strong id="my-team-label" style="color:#fff;">-</strong>
+              </div>
             </div>
           </div>
 
@@ -197,7 +189,7 @@
 
         <div class="analytics-grid">
           <div class="analytic-box">
-            <span class="analytic-label" id="an-my-label">Your Current Purse</span>
+            <span class="analytic-label" id="an-my-label">Your Purse</span>
             <span class="analytic-val mono" id="an-my-purse">—</span>
             <span class="analytic-sub mono" id="an-my-slots">Spectator</span>
           </div>
@@ -205,32 +197,32 @@
           <div class="analytic-box highlight-ok" id="an-after-box">
             <span class="analytic-label">Post-Buy Purse</span>
             <span class="analytic-val mono" id="an-after-buy">—</span>
-            <span class="analytic-sub" id="an-after-note">Claim a team to calculate</span>
+            <span class="analytic-sub" id="an-after-note">Claim a team</span>
           </div>
 
           <div class="analytic-box highlight-opp">
-            <span class="analytic-label" id="an-opp-label">Opponent Current Purse</span>
+            <span class="analytic-label" id="an-opp-label">Opponent Purse</span>
             <span class="analytic-val mono" id="an-opp-purse">—</span>
-            <span class="analytic-sub mono" id="an-opp-sub">Players: — • OS: —</span>
+            <span class="analytic-sub mono" id="an-opp-sub">—</span>
           </div>
         </div>
       </div>
 
-      <div class="card">
+      <div class="card console-card">
         <div class="tabs">
-          <button class="tab-btn active" data-tab="squads">Squads</button>
-          <button class="tab-btn" data-tab="activities">Activities</button>
-          <button class="tab-btn" data-tab="set11">Playing 11</button>
-          <button class="tab-btn" data-tab="settings">Settings</button>
+          <button class="tab-btn active" data-tab="squads" type="button">Squads</button>
+          <button class="tab-btn" data-tab="activities" type="button">Activities</button>
+          <button class="tab-btn" data-tab="set11" type="button">Playing 11</button>
+          <button class="tab-btn" data-tab="settings" type="button">Settings</button>
         </div>
 
         <div id="tab-squads" class="tab-panel">
           <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
-            <p class="muted" style="margin: 0;">Click teams to view their Squad.</p>
+            <span class="muted">Tap any franchise to expand or collapse its squad.</span>
             <span class="badge badge-sold mono" id="squads-online-count">Online 0/10 Teams</span>
           </div>
           <div class="teams-grid" id="auction-teams-grid"></div>
-          <div id="selected-squad-view" class="card" style="margin-top: 12px; margin-bottom: 0; background: rgba(5, 9, 18, 0.76);">
+          <div id="selected-squad-view" class="squad-inspector">
             <h3 id="squad-view-title">Select a team above</h3>
             <div id="squad-view-list" class="muted">No team selected.</div>
           </div>
@@ -241,7 +233,7 @@
           <div class="feed-box" id="activity-feed"></div>
           <div class="chat-row">
             <input type="text" id="chat-input" placeholder="Send a message to the room..." />
-            <button class="btn-primary" id="btn-send-chat">Send</button>
+            <button class="btn-primary" id="btn-send-chat" type="button">Send</button>
           </div>
         </div>
 
@@ -249,8 +241,8 @@
           <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
             <h3 id="xi-heading" style="margin: 0;">Team - Playing XI</h3>
             <div class="row">
-              <button class="btn-ghost btn-sm" id="btn-copy-xi-text" title="Copy Playing 11 & Substitutes as text">Copy 11</button>
-              <button class="icon-btn" id="btn-download-xi-pdf" title="Download Playing 11 as PDF">
+              <button class="btn-ghost btn-sm" id="btn-copy-xi-text" type="button" title="Copy Playing 11 & Substitutes">Copy 11</button>
+              <button class="icon-btn" id="btn-download-xi-pdf" type="button" title="Download Playing 11 as PDF">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                   <polyline points="7 10 12 15 17 10"></polyline>
@@ -262,7 +254,7 @@
             </div>
           </div>
           <p class="muted" style="margin-bottom: 10px;">
-            Position your players (1–11) and substitutes, and assign <strong>C</strong>, <strong>VC</strong>, and <strong>WK</strong>.
+            Drag or tap players to arrange slots 1–11 and Substitutes; assign <strong>C</strong>, <strong>VC</strong>, and <strong>WK</strong>.
           </p>
           <div id="set11-container"></div>
         </div>
@@ -274,7 +266,7 @@
           </div>
 
           <div id="settings-host-view" class="hidden">
-            <div class="card" style="background: rgba(5, 9, 18, 0.76); margin-bottom: 14px;">
+            <div class="card sub-card" style="margin-bottom: 14px;">
               <h3 style="margin-top: 0;">Host Controls</h3>
               <div class="row">
                 <button class="btn-warning btn-sm" id="btn-settings-skip-player" type="button">Skip Current Player</button>
@@ -284,24 +276,24 @@
 
             <div class="grid-2" style="margin-bottom: 14px;">
               <div>
-                <label for="setting-bid-time">Bidding Countdown Time (5–25 seconds)</label>
+                <label for="setting-bid-time">Bidding Countdown Time (5–25s)</label>
                 <input type="number" id="setting-bid-time" value="15" min="5" max="25" />
               </div>
               <div style="display: flex; align-items: flex-end;">
-                <button class="btn-primary" id="btn-save-timer">Save Timer</button>
+                <button class="btn-primary" id="btn-save-timer" type="button">Save Timer</button>
               </div>
             </div>
 
             <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
               <label style="margin: 0;">Dynamic Bid Increment Rules (₹ Cr)</label>
-              <button class="btn-ghost btn-sm" id="btn-add-rule">+ Add Range Rule</button>
+              <button class="btn-ghost btn-sm" id="btn-add-rule" type="button">+ Add Rule</button>
             </div>
             <div id="increment-rules-container"></div>
-            <button class="btn-success" id="btn-save-rules" style="margin-top: 6px;">Save Increment Rules</button>
+            <button class="btn-success" id="btn-save-rules" type="button" style="margin-top: 6px;">Save Increment Rules</button>
           </div>
 
           <div id="settings-member-view">
-            <div class="card" style="background: rgba(5, 9, 18, 0.76); margin-bottom: 12px;">
+            <div class="card sub-card" style="margin-bottom: 12px;">
               <p class="muted" id="readonly-rules-summary"></p>
             </div>
             <h3>Request a Setting Change from Host</h3>
@@ -318,12 +310,13 @@
                 <input type="text" id="req-note" placeholder="e.g. Change timer to 10s" />
               </div>
             </div>
-            <button class="btn-primary" id="btn-send-setting-req">Send Request to Host</button>
+            <button class="btn-primary" id="btn-send-setting-req" type="button">Send Request to Host</button>
           </div>
         </div>
       </div>
     </section>
 
+    <!-- SUMMARY -->
     <section id="view-summary" class="hidden">
       <div class="card hero-card">
         <div class="row" style="justify-content: space-between;">
@@ -331,22 +324,22 @@
             <h1>Auction Ended — Final Squads</h1>
             <p class="muted">Complete summary for all 10 official IPL teams.</p>
           </div>
-          <button class="btn-primary" id="btn-back-lobby-summary">Back to Lobby</button>
+          <button class="btn-primary" id="btn-back-lobby-summary" type="button">Back to Lobby</button>
         </div>
       </div>
       <div class="summary-grid" id="summary-teams-grid"></div>
     </section>
-
   </div>
 
+  <!-- MODALS -->
   <div id="modal-username" class="modal-backdrop hidden">
     <div class="modal" style="max-width: 400px;">
       <h2>Enter Your Username</h2>
       <p class="muted" style="margin-bottom: 10px;">Required to enter <strong id="modal-room-code-label">this room</strong>.</p>
       <input type="text" id="modal-username-input" placeholder="e.g. ViratFan18" maxlength="20" style="margin-bottom: 12px;" />
       <div class="row" style="justify-content: flex-end;">
-        <button class="btn-ghost" id="btn-cancel-username-modal">Cancel</button>
-        <button class="btn-primary" id="btn-confirm-username-modal">Continue</button>
+        <button class="btn-ghost" id="btn-cancel-username-modal" type="button">Cancel</button>
+        <button class="btn-primary" id="btn-confirm-username-modal" type="button">Continue</button>
       </div>
     </div>
   </div>
@@ -354,37 +347,37 @@
   <div id="modal-players" class="modal-backdrop hidden">
     <div class="modal">
       <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
-        <h2 style="margin: 0;">Players List</h2>
-        <button class="btn-ghost btn-sm" id="btn-close-players-modal">✕ Close</button>
+        <h2 style="margin: 0;">Players Roster</h2>
+        <button class="btn-ghost btn-sm" id="btn-close-players-modal" type="button">✕ Close</button>
       </div>
       <div class="sub-filters">
-        <button class="btn-primary btn-sm" data-filter="upcoming">Upcoming</button>
-        <button class="btn-ghost btn-sm" data-filter="sold">Sold</button>
-        <button class="btn-ghost btn-sm" data-filter="unsold">Unsold</button>
-        <button class="btn-ghost btn-sm" data-filter="top">Top Picks</button>
+        <button class="btn-primary btn-sm" data-filter="upcoming" type="button">Upcoming</button>
+        <button class="btn-ghost btn-sm" data-filter="sold" type="button">Sold</button>
+        <button class="btn-ghost btn-sm" data-filter="unsold" type="button">Unsold</button>
+        <button class="btn-ghost btn-sm" data-filter="top" type="button">Top Picks</button>
       </div>
       <div id="players-list-container"></div>
     </div>
   </div>
 
   <div id="modal-warning" class="modal-backdrop hidden">
-    <div class="modal" style="max-width: 400px; border-color: var(--warning);">
-      <h2 style="color: var(--warning);">Start with fewer than 10 teams?</h2>
+    <div class="modal" style="max-width: 400px; border-color: var(--amber);">
+      <h2 style="color: var(--amber);">Start with fewer than 10 teams?</h2>
       <p id="modal-warning-text" class="muted" style="margin: 10px 0 18px; font-size: 0.94rem;"></p>
       <div class="row" style="justify-content: flex-end;">
-        <button class="btn-ghost" id="btn-cancel-start">Cancel</button>
-        <button class="btn-warning" id="btn-confirm-start">Yes, Start Game</button>
+        <button class="btn-ghost" id="btn-cancel-start" type="button">Cancel</button>
+        <button class="btn-warning" id="btn-confirm-start" type="button">Yes, Start Game</button>
       </div>
     </div>
   </div>
 
   <div id="modal-skip-confirm" class="modal-backdrop hidden">
-    <div class="modal" style="max-width: 400px; border-color: var(--warning);">
-      <h2 style="color: var(--warning);" id="skip-modal-title">Skip Confirmation</h2>
+    <div class="modal" style="max-width: 400px; border-color: var(--amber);">
+      <h2 style="color: var(--amber);" id="skip-modal-title">Skip Confirmation</h2>
       <p id="skip-modal-text" class="muted" style="margin: 10px 0 18px; font-size: 0.94rem;"></p>
       <div class="row" style="justify-content: flex-end;">
-        <button class="btn-ghost" id="btn-cancel-skip">Cancel</button>
-        <button class="btn-warning" id="btn-confirm-skip">Yes, Skip</button>
+        <button class="btn-ghost" id="btn-cancel-skip" type="button">Cancel</button>
+        <button class="btn-warning" id="btn-confirm-skip" type="button">Yes, Skip</button>
       </div>
     </div>
   </div>

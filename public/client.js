@@ -964,32 +964,82 @@ $("btn-back-lobby-summary").onclick = () => {
   socket.emit("room:leave");
 };
 
+function toggleSquadDropdown(teamId) {
+  if (clientState.selectedSquadTeamId === teamId) {
+    clientState.selectedSquadTeamId = null;
+    const room = clientState.lastRoom;
+    if (room) renderAuctionTeams(room);
+    return;
+  }
+  if (typeof window.viewSquad === "function") {
+    window.viewSquad(teamId);
+  } else {
+    clientState.selectedSquadTeamId = teamId;
+  }
+  const room = clientState.lastRoom;
+  if (room) renderAuctionTeams(room);
+}
+
 function renderAuctionTeams(room) {
+  clientState.lastRoom = room;
+
   const onlineCount = room.teams.filter((t) => t.online || t.isBot).length;
   if ($("squads-online-count")) {
     $("squads-online-count").textContent = `Online ${onlineCount}/${room.teams.length} Teams`;
   }
 
-  $("auction-teams-grid").innerHTML = room.teams
+  const grid = $("auction-teams-grid");
+  if (!grid) return;
+
+  grid.innerHTML = room.teams
     .map((t) => {
+      const isOpen = clientState.selectedSquadTeamId === t.id;
       const ownerText = t.owner
-        ? `<div class="muted" style="font-size:0.6rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.owner}</div>`
-        : "";
+        ? `<span class="muted" style="font-size:0.7rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.owner}</span>`
+        : `<span class="muted" style="font-size:0.7rem;">Open</span>`;
+
+      const squad = Array.isArray(t.squad) ? t.squad : [];
+      const squadRows = squad.length
+        ? squad
+            .map((p) => {
+              const role = p.role || p.category || "Player";
+              const price = p.soldPrice ?? p.price;
+              const priceText = typeof price === "number" ? fmtCr(price) : price || "";
+              return `
+                <div class="list-item">
+                  <span><strong>${p.name}</strong> <span class="muted">(${role})</span></span>
+                  <span class="mono" style="color:var(--gold);">${priceText}</span>
+                </div>`;
+            })
+            .join("")
+        : `<div class="muted">No players bought yet.</div>`;
+
       return `
-      <div class="team-tile" style="border-top: 3px solid ${t.color};" onclick="viewSquad('${t.id}')">
-        <div class="team-code">
-          <span class="dot" style="background:${t.color};color:${t.color}"></span>
-          <span>${t.id}</span>
-        </div>
-        <div style="margin-top:1px;">${statusHTML(t.online, t.isBot)}</div>
-        ${ownerText}
-        <div class="muted mono" style="font-size:0.62rem; margin-top:2px;">${fmtCr(t.purse)} • ${t.squad.length}/${room.maxSquad}</div>
-      </div>`;
+        <div class="squad-accordion-item${isOpen ? " open" : ""}" style="border-top: 3px solid ${t.color};">
+          <button type="button" class="squad-accordion-header" onclick="toggleSquadDropdown('${t.id}')">
+            <span class="squad-acc-left">
+              <span class="dot" style="background:${t.color};color:${t.color}"></span>
+              <strong style="font-size:0.88rem;">${t.id}</strong>
+              ${statusHTML(t.online, t.isBot)}
+              ${ownerText}
+            </span>
+            <span class="squad-acc-right mono">
+              <span>${fmtCr(t.purse)} • ${squad.length}/${room.maxSquad}</span>
+              <span class="squad-acc-chevron">▼</span>
+            </span>
+          </button>
+          <div class="squad-accordion-body">
+            ${squadRows}
+          </div>
+        </div>`;
     })
     .join("");
 
-  if (clientState.selectedSquadTeamId) window.viewSquad(clientState.selectedSquadTeamId);
+  if (clientState.selectedSquadTeamId && typeof window.viewSquad === "function") {
+    window.viewSquad(clientState.selectedSquadTeamId);
+  }
 }
+
 
 window.viewSquad = (teamId) => {
   const room = clientState.room;
