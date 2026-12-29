@@ -991,6 +991,8 @@ function renderAuctionTeams(room) {
   const grid = $("auction-teams-grid");
   if (!grid) return;
 
+  const layoutRoomCode = room.code;
+
   grid.innerHTML = room.teams
     .map((t) => {
       const isOpen = clientState.selectedSquadTeamId === t.id;
@@ -999,20 +1001,47 @@ function renderAuctionTeams(room) {
         : `<span class="muted" style="font-size:0.7rem;">Open</span>`;
 
       const squad = Array.isArray(t.squad) ? t.squad : [];
-      const squadRows = squad.length
-        ? squad
-            .map((p) => {
-              const role = p.role || p.category || "Player";
-              const price = p.soldPrice ?? p.price;
-              const priceText = typeof price === "number" ? fmtCr(price) : price || "";
-              return `
-                <div class="list-item">
-                  <span><strong>${p.name}</strong> <span class="muted">(${role})</span></span>
-                  <span class="mono" style="color:var(--gold);">${priceText}</span>
-                </div>`;
-            })
-            .join("")
-        : `<div class="muted">No players bought yet.</div>`;
+      const layout = typeof getTeamLayout === "function" ? getTeamLayout(layoutRoomCode, t.id) : null;
+
+      let squadRows = `<div class="muted">No players bought yet.</div>`;
+      if (squad.length) {
+        const buckets = {
+          Batter: [],
+          Wicketkeeper: [],
+          "All-Rounder": [],
+          Bowler: [],
+          Other: [],
+        };
+
+        squad.forEach((p, idx) => {
+          const cat = typeof normalizeRole === "function" ? normalizeRole(p.role || p.category) : "Other";
+          (buckets[cat] || buckets.Other).push({ ...p, _idx: idx });
+        });
+
+        squadRows = Object.entries(buckets)
+          .filter(([, players]) => players.length > 0)
+          .map(([cat, players]) => {
+            const heading = cat === "Other" ? `Other (${players.length})` : `${cat}s (${players.length})`;
+            const rows = players
+              .map((p) => {
+                const role = p.role || p.category || "Player";
+                const price = p.soldPrice ?? p.price;
+                const priceText = typeof price === "number" ? fmtCr(price) : price || "";
+                const roleBadges =
+                  typeof getRoleBadgesHTML === "function" && layout
+                    ? getRoleBadgesHTML(layout, p.key || p.id || `${p.name}-${p._idx}`)
+                    : "";
+                return `
+                  <div class="list-item">
+                    <span><strong>${p.name}</strong>${roleBadges} <span class="muted">(${role})</span></span>
+                    <span class="mono" style="color:var(--gold);">${priceText}</span>
+                  </div>`;
+              })
+              .join("");
+            return `<div class="category-header">${heading}</div>${rows}`;
+          })
+          .join("");
+      }
 
       return `
         <div class="squad-accordion-item${isOpen ? " open" : ""}" style="border-top: 3px solid ${t.color};">
@@ -1039,6 +1068,7 @@ function renderAuctionTeams(room) {
     window.viewSquad(clientState.selectedSquadTeamId);
   }
 }
+
 
 
 window.viewSquad = (teamId) => {
