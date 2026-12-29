@@ -171,11 +171,15 @@ function createRoomObject(socketId, cfg = {}) {
 
   return {
     code,
-    edition: cfg.edition || "mega_2025",
+    edition: "mega_2025",
     roomType: cfg.roomType === "private" ? "private" : "public",
     host: hostName,
+    originalHostName: hostName,
+    originalHostToken: hostToken,
     hostToken,
     hostSocketId: socketId,
+    hostOnline: true,
+    hostOfflineSince: null,
     phase: "WAITING",
     maxSquad,
     maxOverseas,
@@ -233,10 +237,13 @@ function broadcastLobby() {
 function serializeRoom(room) {
   return {
     code: room.code,
-    edition: room.edition,
+    edition: "mega_2025",
     roomType: room.roomType,
     host: room.host,
+    originalHostName: room.originalHostName,
     hostSocketId: room.hostSocketId,
+    hostOnline: room.hostOnline,
+    hostOfflineSince: room.hostOfflineSince,
     phase: room.phase,
     maxSquad: room.maxSquad,
     maxOverseas: room.maxOverseas,
@@ -282,13 +289,11 @@ function computeBotBidCap(room, team, player) {
   const osCount = squad.filter((p) => p.nationality === "Overseas").length;
   if (player.nationality === "Overseas" && osCount >= room.maxOverseas) return -1;
 
-  // Reserve minimum base-price buffer for remaining slots (excluding current lot)
   const slotsAfterThis = Math.max(0, remainingSlots - 1);
   const reserveBuffer = slotsAfterThis * 0.2;
   const maxByPurse = +(team.purse - reserveBuffer).toFixed(2);
   if (maxByPurse < (Number(player.basePrice) || 0.2)) return -1;
 
-  // Count XI role balances: 4-6 BAT, 3-5 BOW, 1-3 WK, 1-6 AL
   const xiSample = squad.slice(0, 11);
   const counts = { Batter: 0, Bowler: 0, Wicketkeeper: 0, "All-Rounder": 0 };
   for (const p of xiSample) {
@@ -492,7 +497,6 @@ function resolveCurrentLot(room) {
       price,
     });
 
-    // Atomic purse reconciliation from initialPurse minus squad total
     const totalSpent = winner.squad.reduce((sum, item) => sum + Number(item.price || 0), 0);
     winner.purse = +Math.max(0, (winner.initialPurse ?? room.maxPurse) - totalSpent).toFixed(2);
 
@@ -524,14 +528,31 @@ function resolveCurrentLot(room) {
 }
 
 function isSocketHost(room, socket) {
+  if (!room || !socket) return false;
   if (socket.data.sessionToken && room.hostToken && socket.data.sessionToken === room.hostToken) {
     room.hostSocketId = socket.id;
+    room.hostOnline = true;
+    room.hostOfflineSince = null;
     return true;
   }
-  if (room.hostSocketId !== socket.id && socket.data.username && socket.data.username === room.host) {
-    room.hostSocketId = socket.id;
-  }
   return room.hostSocketId === socket.id;
+}
+
+function isOriginalHost(room, socket) {
+  return Boolean(room?.originalHostToken && socket?.data?.sessionToken === room.originalHostToken);
+}
+
+function restoreHostIfMatching(room, socket, cleanName) {
+  if (socket.data.sessionToken && room.originalHostToken && socket.data.sessionToken === room.originalHostToken) {
+    room.hostToken = room.originalHostToken;
+    room.hostSocketId = socket.id;
+    room.hostOnline = true;
+    room.hostOfflineSince = null;
+    if (cleanName) room.host = cleanName;
+    socket.emit("host:status", { isHost: true, isOriginalHost: true, canReclaim: false });
+    return true;
+  }
+  return false;
 }
 
 io.on("connection", (socket) => {
@@ -551,6 +572,7 @@ io.on("connection", (socket) => {
     socket.data.sessionToken = sessionToken;
 
     socket.emit("room:joined", { code: room.code, teamId: null, sessionToken });
+    socket.emit("host:status", { isHost: true, isOriginalHost: true, canReclaim: false });
     io.to(room.code).emit("room:state", serializeRoom(room));
     broadcastLobby();
   });
@@ -563,10 +585,10 @@ io.on("connection", (socket) => {
     const cleanName = String(username || "").trim();
     const token = sessionToken || makeToken();
 
-    // Check if rejoining an existing claimed team via token or name
-    const existing =
-      (sessionToken && room.teams.find((t) => !t.isBot && t.ownerToken === sessionToken)) ||
-      (cleanName && room.teams.find((t) => !t.isBot && t.owner?.toLowerCase() === cleanName.toLowerCase()));
+    // Match existing seat strictly by ownerToken (never by duplicate username)
+    const existing = token
+      ? room.teams.find((t) => !t.isBot && t.ownerToken === token)
+      : null;
 
     if (!existing && !cleanName) {
       return socket.emit("room:needUsername", { code: room.code });
@@ -577,23 +599,22 @@ io.on("connection", (socket) => {
     socket.data.username = existing?.owner || cleanName;
     socket.data.sessionToken = existing?.ownerToken || token;
 
-    if (
-      (socket.data.sessionToken && socket.data.sessionToken === room.hostToken) ||
-      (socket.data.username && socket.data.username.toLowerCase() === room.host.toLowerCase())
-    ) {
-      room.hostSocketId = socket.id;
-      room.hostToken = socket.data.sessionToken;
-    }
+    restoreHostIfMatching(room, socket, cleanName);
 
     if (existing) {
       existing.owner = cleanName || existing.owner;
-      existing.ownerToken = socket.data.sessionToken;
       existing.socketId = socket.id;
       existing.online = true;
       socket.emit("room:joined", { code: room.code, teamId: existing.id, sessionToken: existing.ownerToken });
     } else {
       socket.emit("room:joined", { code: room.code, teamId: null, sessionToken: socket.data.sessionToken });
     }
+
+    socket.emit("host:status", {
+      isHost: isSocketHost(room, socket),
+      isOriginalHost: isOriginalHost(room, socket),
+      canReclaim: isOriginalHost(room, socket) && room.hostToken !== room.originalHostToken,
+    });
 
     io.to(room.code).emit("room:state", serializeRoom(room));
     broadcastLobby();
@@ -604,31 +625,78 @@ io.on("connection", (socket) => {
     const room = rooms.get(normalized);
     if (!room) return socket.emit("room:rejoinFailed", { code: normalized });
 
-    socket.join(room.code);
-    socket.data.roomCode = room.code;
-    socket.data.username = String(username || "").trim() || room.host;
-    socket.data.sessionToken = sessionToken || makeToken();
-
-    if (sessionToken && sessionToken === room.hostToken) {
-      room.hostSocketId = socket.id;
+    const cleanName = String(username || "").trim();
+    const token = String(sessionToken || "").trim();
+    if (!token) {
+      return socket.emit("room:needUsername", { code: room.code });
     }
 
-    const existing =
-      (sessionToken && room.teams.find((t) => !t.isBot && t.ownerToken === sessionToken)) ||
-      (socket.data.username &&
-        room.teams.find((t) => !t.isBot && t.owner?.toLowerCase() === socket.data.username.toLowerCase()));
+    socket.join(room.code);
+    socket.data.roomCode = room.code;
+    socket.data.sessionToken = token;
+
+    const existing = room.teams.find((t) => !t.isBot && t.ownerToken === token);
+    socket.data.username = existing?.owner || cleanName || "Player";
+
+    restoreHostIfMatching(room, socket, cleanName);
 
     if (existing) {
       existing.socketId = socket.id;
       existing.online = true;
-      existing.ownerToken = socket.data.sessionToken;
+      if (cleanName) existing.owner = cleanName;
       socket.emit("room:joined", { code: room.code, teamId: existing.id, sessionToken: existing.ownerToken });
     } else {
-      socket.emit("room:joined", { code: room.code, teamId: null, sessionToken: socket.data.sessionToken });
+      socket.emit("room:joined", { code: room.code, teamId: null, sessionToken: token });
     }
+
+    socket.emit("host:status", {
+      isHost: isSocketHost(room, socket),
+      isOriginalHost: isOriginalHost(room, socket),
+      canReclaim: isOriginalHost(room, socket) && room.hostToken !== room.originalHostToken,
+    });
 
     io.to(room.code).emit("room:state", serializeRoom(room));
     broadcastLobby();
+  });
+
+  socket.on("room:claimHost", () => {
+    const room = rooms.get(socket.data.roomCode);
+    if (!room) return;
+    if (room.hostOnline) {
+      return socket.emit("error:msg", "Host is currently online.");
+    }
+    const claimantTeam = room.teams.find((t) => !t.isBot && t.socketId === socket.id && t.online);
+    if (!claimantTeam) {
+      return socket.emit("error:msg", "Join/claim a team seat before taking over host control.");
+    }
+    const token = socket.data.sessionToken || makeToken();
+    socket.data.sessionToken = token;
+    room.hostToken = token;
+    room.hostSocketId = socket.id;
+    room.hostOnline = true;
+    room.hostOfflineSince = null;
+    room.host = claimantTeam.owner || socket.data.username || claimantTeam.id;
+
+    room.activities.push(
+      `Host failover: <strong>${claimantTeam.id} (${room.host})</strong> took temporary host control while original host is offline.`
+    );
+    io.to(room.code).emit("room:state", serializeRoom(room));
+  });
+
+  socket.on("room:reclaimHost", () => {
+    const room = rooms.get(socket.data.roomCode);
+    if (!room) return;
+    if (!isOriginalHost(room, socket)) {
+      return socket.emit("error:msg", "Only the original room host can reclaim host control.");
+    }
+    room.hostToken = room.originalHostToken;
+    room.hostSocketId = socket.id;
+    room.hostOnline = true;
+    room.hostOfflineSince = null;
+    room.host = socket.data.username || room.originalHostName || room.host;
+
+    room.activities.push(`Original host <strong>${room.host}</strong> reclaimed host control.`);
+    io.to(room.code).emit("room:state", serializeRoom(room));
   });
 
   socket.on("room:leave", () => {
@@ -638,6 +706,11 @@ io.on("connection", (socket) => {
     if (team && !team.isBot) {
       team.socketId = null;
       team.online = false;
+    }
+    if (room.hostSocketId === socket.id) {
+      room.hostSocketId = null;
+      room.hostOnline = false;
+      room.hostOfflineSince = Date.now();
     }
     socket.leave(room.code);
     socket.data.roomCode = null;
@@ -671,10 +744,6 @@ io.on("connection", (socket) => {
     const token = sessionToken || socket.data.sessionToken || makeToken();
     socket.data.username = claimName;
     socket.data.sessionToken = token;
-    if (token === room.hostToken || claimName.toLowerCase() === room.host.toLowerCase()) {
-      room.hostSocketId = socket.id;
-      room.hostToken = token;
-    }
 
     team.owner = claimName;
     team.ownerToken = token;
@@ -886,6 +955,11 @@ io.on("connection", (socket) => {
     if (team && !team.isBot) {
       team.socketId = null;
       team.online = false;
+    }
+    if (room.hostSocketId === socket.id) {
+      room.hostSocketId = null;
+      room.hostOnline = false;
+      room.hostOfflineSince = Date.now();
     }
     io.to(room.code).emit("room:state", serializeRoom(room));
     broadcastLobby();

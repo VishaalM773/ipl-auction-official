@@ -31,6 +31,10 @@ function saveSession(patch) {
   }
 }
 
+function clearRoomSession() {
+  saveSession({ roomCode: null, teamId: null });
+}
+
 function clearSession() {
   try {
     localStorage.removeItem(SESSION_STORAGE_KEY);
@@ -53,6 +57,9 @@ const clientState = {
   username: savedUsername || savedSession.username || "",
   sessionToken: savedSession.sessionToken || "",
   myTeamId: savedSession.teamId || null,
+  isHostFlag: false,
+  isOriginalHostFlag: false,
+  canReclaimHostFlag: false,
   pendingInviteCode: null,
   selectedSquadTeamId: null,
   playerFilter: "upcoming",
@@ -79,6 +86,15 @@ const clientState = {
 
 const $ = (id) => document.getElementById(id);
 const fmtCr = (n) => `₹${Number(n || 0).toFixed(2)} Cr`;
+
+function normalizeRole(role) {
+  const r = String(role || "").trim().toLowerCase();
+  if (r.includes("wk") || r.includes("keeper")) return "Wicketkeeper";
+  if (r.includes("all") || r.includes("rounder")) return "All-Rounder";
+  if (r.includes("bowl") || r.includes("spin") || r.includes("fast")) return "Bowler";
+  if (r.includes("bat")) return "Batter";
+  return "Other";
+}
 
 function persistUsername(name) {
   const clean = String(name || "").trim();
@@ -130,10 +146,7 @@ function statusHTML(online, isBot = false) {
 function isHost() {
   const room = clientState.room;
   if (!room) return false;
-  return (
-    room.hostSocketId === socket.id ||
-    (clientState.username && room.host.toLowerCase() === clientState.username.toLowerCase())
-  );
+  return Boolean(clientState.isHostFlag || room.hostSocketId === socket.id);
 }
 
 function getDynamicIncrement(rules, price) {
@@ -242,7 +255,7 @@ document.querySelectorAll(".edition-card").forEach((card) => {
       showToast("Mega Auction Drafting Edition 2025 — Coming Soon!");
       return;
     }
-    clientState.edition = ed;
+    clientState.edition = "mega_2025";
     $("edition-notice").textContent = "";
     document.querySelectorAll(".edition-card").forEach((c) => c.classList.remove("active"));
     card.classList.add("active");
@@ -336,33 +349,28 @@ function resetCreateButton() {
 
 function attemptAutoRejoin() {
   const urlRoom = new URLSearchParams(location.search).get("room")?.trim().toUpperCase();
-  const sess = loadSession();
-  const targetRoom = urlRoom || sess.roomCode;
-  if (!targetRoom) return;
 
-  if (urlRoom && (!clientState.username || !sess.roomCode || sess.roomCode !== urlRoom)) {
-    if (clientState.username) {
-      socket.emit("room:join", {
-        code: urlRoom,
-        username: clientState.username,
-        sessionToken: clientState.sessionToken,
-      });
-    } else {
-      clientState.pendingInviteCode = urlRoom;
-      $("modal-room-code-label").textContent = `Room ${urlRoom}`;
-      $("modal-username-input").value = "";
-      $("modal-username").classList.remove("hidden");
-    }
+  // Only rejoin when an explicit ?room= link is opened; bare homepage stays on lobby
+  if (!urlRoom) {
+    clearRoomSession();
+    showView("view-lobby");
     return;
   }
 
-  if (sess.roomCode) {
+  const sess = loadSession();
+  if (sess.roomCode === urlRoom && sess.sessionToken) {
     socket.emit("room:rejoin", {
-      code: sess.roomCode,
-      username: clientState.username || sess.username,
-      sessionToken: clientState.sessionToken || sess.sessionToken,
+      code: urlRoom,
+      username: clientState.username || sess.username || "",
+      sessionToken: sess.sessionToken,
     });
+    return;
   }
+
+  clientState.pendingInviteCode = urlRoom;
+  $("modal-room-code-label").textContent = `Room ${urlRoom}`;
+  $("modal-username-input").value = clientState.username || "";
+  $("modal-username").classList.remove("hidden");
 }
 
 $("btn-cancel-username-modal").onclick = () => {
@@ -390,6 +398,13 @@ socket.on("connect", () => {
   attemptAutoRejoin();
 });
 
+socket.on("host:status", ({ isHost: h, isOriginalHost: orig, canReclaim: rec }) => {
+  clientState.isHostFlag = Boolean(h);
+  clientState.isOriginalHostFlag = Boolean(orig);
+  clientState.canReclaimHostFlag = Boolean(rec);
+  if (clientState.room) renderAuction(clientState.room);
+});
+
 socket.on("room:needUsername", ({ code }) => {
   clientState.pendingInviteCode = code;
   $("modal-room-code-label").textContent = `Room ${code}`;
@@ -398,7 +413,8 @@ socket.on("room:needUsername", ({ code }) => {
 });
 
 socket.on("room:rejoinFailed", () => {
-  clearSession();
+  clearRoomSession();
+  showView("view-lobby");
 });
 
 socket.on("connect_error", () => {
@@ -455,9 +471,6 @@ $("btn-lobby-add-rule").onclick = () => {
 
 $("btn-create-room").onclick = () => {
   if (clientState.creatingRoom) return;
-  if (clientState.edition !== "mega_2025") {
-    return showToast("Mega Auction Drafting Edition 2025 is Coming Soon.");
-  }
   if (!socket.connected) {
     return showToast("Disconnected from server. Reconnecting...");
   }
@@ -479,7 +492,7 @@ $("btn-create-room").onclick = () => {
   $("btn-create-room").disabled = true;
 
   socket.emit("room:create", {
-    edition: clientState.edition,
+    edition: "mega_2025",
     username,
     sessionToken: clientState.sessionToken,
     roomType: $("select-room-type").value,
@@ -503,7 +516,7 @@ $("btn-copy-link").onclick = () => {
 };
 
 $("btn-back-lobby").onclick = () => {
-  clearSession();
+  clearRoomSession();
   socket.emit("room:leave");
 };
 
@@ -511,6 +524,9 @@ socket.on("room:left", () => {
   resetCreateButton();
   clientState.room = null;
   clientState.myTeamId = null;
+  clientState.isHostFlag = false;
+  clientState.isOriginalHostFlag = false;
+  clientState.canReclaimHostFlag = false;
   clientState.selectedMoveKey = null;
   clientState.lastLotKey = null;
   clientState.settingsDirty = false;
@@ -528,7 +544,12 @@ socket.on("room:joined", ({ code, teamId, sessionToken }) => {
   resetCreateButton();
   if (sessionToken) clientState.sessionToken = sessionToken;
   clientState.myTeamId = teamId || null;
-  saveSession({ roomCode: code, teamId: teamId || null, sessionToken: clientState.sessionToken, username: clientState.username });
+  saveSession({
+    roomCode: code,
+    teamId: teamId || null,
+    sessionToken: clientState.sessionToken,
+    username: clientState.username,
+  });
   const url = new URL(location.href);
   url.searchParams.set("room", code);
   history.replaceState(null, "", url.toString());
@@ -582,13 +603,12 @@ socket.on("room:state", (room) => {
   resetCreateButton();
   clientState.room = room;
   clientState.incrementRules = room.incrementRules || clientState.incrementRules;
+  clientState.isHostFlag = room.hostSocketId === socket.id;
 
-  const mine = room.teams.find(
-    (t) => !t.isBot && t.owner && clientState.username && t.owner.toLowerCase() === clientState.username.toLowerCase() && t.online
-  );
-  if (mine) {
-    clientState.myTeamId = mine.id;
-    saveSession({ roomCode: room.code, teamId: mine.id });
+  const mineBySocket = room.teams.find((t) => !t.isBot && t.socketId === socket.id);
+  if (mineBySocket) {
+    clientState.myTeamId = mineBySocket.id;
+    saveSession({ roomCode: room.code, teamId: mineBySocket.id });
   }
 
   if (room.phase === "WAITING") {
@@ -645,7 +665,7 @@ requestAnimationFrame(renderTimerFrame);
 
 function renderWaiting(room) {
   $("room-title").textContent = `Room Code: ${room.code}`;
-  $("room-meta").textContent = `${room.edition || "Mega Auction 2025"} • ${room.roomType === "public" ? "Public" : "Private"} • Purse: ₹${room.maxPurse}Cr • Max Squad: ${room.maxSquad} • Max OS: ${room.maxOverseas} • Timer: ${room.bidTime}s`;
+  $("room-meta").textContent = `Mega Auction 2025 • ${room.roomType === "public" ? "Public" : "Private"} • Purse: ₹${room.maxPurse}Cr • Max Squad: ${room.maxSquad} • Max OS: ${room.maxOverseas} • Timer: ${room.bidTime}s`;
   $("invite-link-input").value = `${location.origin}${location.pathname}?room=${room.code}`;
 
   const joinedCount = room.teams.filter((t) => t.owner || t.isBot).length;
@@ -831,10 +851,26 @@ function renderAnalytics(room, p, myTeam) {
 
 function renderAuction(room) {
   const host = isHost();
+  const canClaimHost = !host && !room.hostOnline && Boolean(clientState.myTeamId);
+  const canReclaimHost = !host && clientState.canReclaimHostFlag;
+
   $("btn-top-pause").classList.toggle("hidden", !host);
   $("btn-top-end").classList.toggle("hidden", !host);
   $("btn-top-pause").textContent = room.paused ? "Resume" : "Pause";
   $("stage-room-code").textContent = `Code: ${room.code}`;
+
+  const hostRecoveryEl = $("host-recovery-banner");
+  if (hostRecoveryEl) {
+    if (canReclaimHost) {
+      hostRecoveryEl.classList.remove("hidden");
+      hostRecoveryEl.innerHTML = `<button type="button" class="btn-warning btn-sm" onclick="socket.emit('room:reclaimHost')">Reclaim Host</button>`;
+    } else if (canClaimHost) {
+      hostRecoveryEl.classList.remove("hidden");
+      hostRecoveryEl.innerHTML = `<button type="button" class="btn-warning btn-sm" onclick="socket.emit('room:claimHost')">Take Host Control</button>`;
+    } else {
+      hostRecoveryEl.classList.add("hidden");
+    }
+  }
 
   const p = room.currentPlayer;
   const lotKey = p ? `${p.key}-${room.currentIndex}` : null;
@@ -924,7 +960,7 @@ $("btn-top-end").onclick = () => {
   if (confirm("Are you sure you want to end the auction now?")) socket.emit("auction:end");
 };
 $("btn-back-lobby-summary").onclick = () => {
-  clearSession();
+  clearRoomSession();
   socket.emit("room:leave");
 };
 
@@ -970,16 +1006,28 @@ window.viewSquad = (teamId) => {
     $("squad-view-list").innerHTML = '<span class="muted">No players bought yet.</span>';
     return;
   }
+
+  const buckets = {
+    Batter: [],
+    Wicketkeeper: [],
+    "All-Rounder": [],
+    Bowler: [],
+    Other: [],
+  };
+  for (const p of t.squad) {
+    const key = normalizeRole(p.role);
+    (buckets[key] || buckets.Other).push(p);
+  }
+
   let html = "";
-  CATEGORIES.forEach((cat) => {
-    const group = t.squad.filter((p) => p.role === cat);
+  Object.entries(buckets).forEach(([cat, group]) => {
     if (!group.length) return;
     html += `<div class="category-header">${cat}s (${group.length})</div>`;
     html += group
       .map(
         (p) => `
         <div class="list-item">
-          <span><strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)} <span class="muted">• ${p.country}, ${p.age}y</span></span>
+          <span><strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)} <span class="muted">• ${p.country || p.nationality || "—"}, ${p.age || "?"}y</span></span>
           <strong class="mono" style="color:var(--gold);">${fmtCr(p.price)}</strong>
         </div>`
       )
@@ -1288,7 +1336,6 @@ $("btn-download-xi-pdf").onclick = () => {
 
     doc.save(`${team.id}-Playing-XI-${room.code}.pdf`);
     showToast(`Downloaded ${team.id}-Playing-XI-${room.code}.pdf`);
-    return;
   }
 };
 
@@ -1447,7 +1494,6 @@ function renderSettings(room) {
     Increments: ${room.incrementRules.map((r) => `₹${r.min}–${r.max} Cr → +₹${r.inc} Cr`).join(" | ")}
   `;
 
-  // Prevent mobile keyboard dismissal / input clobbering while user is typing
   if (isEditingSettingsInput() || clientState.settingsDirty) return;
 
   const isFirstForRoom = clientState.settingsInitializedForRoom !== room.code;
