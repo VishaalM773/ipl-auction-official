@@ -4,6 +4,7 @@ const CATEGORIES = ["Batter", "Wicketkeeper", "All-Rounder", "Bowler"];
 const SET11_STORAGE_KEY = "ipl_auction_set11_v1";
 const USERNAME_STORAGE_KEY = "ipl_auction_username_v1";
 const SESSION_STORAGE_KEY = "ipl_auction_session_v1";
+const ACTIVITY_HIGHLIGHT_MS = 60000;
 
 function defaultRulesForPurse(maxPurse = 120) {
   const cap = Number(maxPurse) || 120;
@@ -64,8 +65,11 @@ const clientState = {
   selectedSquadTeamId: null,
   playerFilter: "upcoming",
   room: null,
+  lastRoom: null,
   lastBidValue: null,
   lastLotKey: null,
+  bidInFlight: false,
+  bidCooldownUntil: 0,
   clockOffsetMs: 0,
   buzzerEnabled: true,
   lastBeepSec: null,
@@ -247,21 +251,6 @@ $("btn-buzzer-toggle").onclick = () => {
   showToast(clientState.buzzerEnabled ? "Sub-5s alert buzzer enabled." : "Sub-5s alert buzzer muted.");
 };
 
-document.querySelectorAll(".edition-card").forEach((card) => {
-  card.onclick = () => {
-    const ed = card.dataset.edition;
-    if (ed === "draft_2025") {
-      $("edition-notice").textContent = "Mega Auction Drafting Edition 2025 is Coming Soon. Select Mega Auction 2025 to create a live room.";
-      showToast("Mega Auction Drafting Edition 2025 — Coming Soon!");
-      return;
-    }
-    clientState.edition = "mega_2025";
-    $("edition-notice").textContent = "";
-    document.querySelectorAll(".edition-card").forEach((c) => c.classList.remove("active"));
-    card.classList.add("active");
-  };
-});
-
 function renderRulesInto(containerId, inputClass) {
   $(containerId).innerHTML = clientState.incrementRules
     .map(
@@ -350,7 +339,6 @@ function resetCreateButton() {
 function attemptAutoRejoin() {
   const urlRoom = new URLSearchParams(location.search).get("room")?.trim().toUpperCase();
 
-  // Only rejoin when an explicit ?room= link is opened; bare homepage stays on lobby
   if (!urlRoom) {
     clearRoomSession();
     showView("view-lobby");
@@ -424,15 +412,20 @@ socket.on("connect_error", () => {
 
 socket.on("disconnect", () => {
   resetCreateButton();
+  clientState.bidInFlight = false;
 });
 
 socket.on("error:msg", (msg) => {
   resetCreateButton();
+  clientState.bidInFlight = false;
   $("btn-start-game").disabled = false;
   showToast(msg);
 });
 
-socket.on("bid:alert", (msg) => setBidLimitAlert(msg));
+socket.on("bid:alert", (msg) => {
+  clientState.bidInFlight = false;
+  setBidLimitAlert(msg);
+});
 
 socket.on("lobby:rooms", (rooms) => {
   const el = $("public-rooms-list");
@@ -523,15 +516,18 @@ $("btn-back-lobby").onclick = () => {
 socket.on("room:left", () => {
   resetCreateButton();
   clientState.room = null;
+  clientState.lastRoom = null;
   clientState.myTeamId = null;
   clientState.isHostFlag = false;
   clientState.isOriginalHostFlag = false;
   clientState.canReclaimHostFlag = false;
   clientState.selectedMoveKey = null;
   clientState.lastLotKey = null;
+  clientState.bidInFlight = false;
   clientState.settingsDirty = false;
   clientState.settingsInitializedForRoom = null;
   setBidLimitAlert("");
+  syncActivitiesTabDot(null);
   $("panel-lot-anim")?.classList.add("hidden");
   $("bid-bar-wrap")?.classList.remove("lot-resolved");
   const url = new URL(location.href);
@@ -564,6 +560,7 @@ socket.on("team:claimed", ({ teamId, sessionToken }) => {
 
 socket.on("auction:gavel", ({ isSold, title, detail, color }) => {
   clientState.lastBeepSec = null;
+  clientState.bidInFlight = false;
   const wrap = $("bid-bar-wrap");
   const overlay = $("panel-lot-anim");
   const stamp = $("panel-lot-stamp");
@@ -602,6 +599,8 @@ socket.on("auction:tick", ({ timeLeft, timerEndsAt, paused }) => {
 socket.on("room:state", (room) => {
   resetCreateButton();
   clientState.room = room;
+  clientState.lastRoom = room;
+  clientState.bidInFlight = false;
   clientState.incrementRules = room.incrementRules || clientState.incrementRules;
   clientState.isHostFlag = room.hostSocketId === socket.id;
 
@@ -755,6 +754,19 @@ function openSkipConfirm(action) {
 $("btn-settings-skip-player").onclick = () => openSkipConfirm("player");
 $("btn-settings-skip-set").onclick = () => openSkipConfirm("set");
 
+function openUnsoldConfirm() {
+  const room = clientState.room;
+  if (!room || !isHost()) return;
+  clientState.pendingSkipAction = "unsold";
+  $("skip-modal-title").textContent = "Start Unsold Auction?";
+  $("skip-modal-text").textContent =
+    "The current auction will end and the unsold players auction will start in descending base price order (highest base price first).";
+  $("modal-skip-confirm").classList.remove("hidden");
+}
+
+$("btn-settings-start-unsold")?.addEventListener("click", openUnsoldConfirm);
+$("btn-summary-start-unsold")?.addEventListener("click", openUnsoldConfirm);
+
 $("btn-cancel-skip").onclick = () => {
   clientState.pendingSkipAction = null;
   $("modal-skip-confirm").classList.add("hidden");
@@ -766,6 +778,11 @@ $("btn-confirm-skip").onclick = () => {
   $("modal-skip-confirm").classList.add("hidden");
   if (action === "player") socket.emit("auction:skipPlayer");
   if (action === "set") socket.emit("auction:skipSet");
+  if (action === "unsold") {
+    socket.emit("auction:startUnsold", (res) => {
+      if (res && res.ok === false) showToast(res.error || "Unable to start unsold auction.");
+    });
+  }
 };
 
 function renderAnalytics(room, p, myTeam) {
@@ -876,6 +893,7 @@ function renderAuction(room) {
   const lotKey = p ? `${p.key}-${room.currentIndex}` : null;
   if (lotKey !== clientState.lastLotKey) {
     clientState.lastLotKey = lotKey;
+    clientState.bidInFlight = false;
     setBidLimitAlert("");
   }
 
@@ -917,6 +935,8 @@ function renderAuction(room) {
   $("btn-bid").disabled =
     !myTeam ||
     room.paused ||
+    clientState.bidInFlight ||
+    Date.now() < clientState.bidCooldownUntil ||
     insufficientPurse ||
     room.highestTeamId === myTeam.id ||
     blockedByOS ||
@@ -954,7 +974,34 @@ function renderAuction(room) {
   renderPlayersModal(room);
 }
 
-$("btn-bid").onclick = () => socket.emit("bid:place");
+$("btn-bid").onclick = () => {
+  const room = clientState.room;
+  if (!room || room.phase !== "LIVE" || room.paused || !room.currentPlayer) return;
+  const now = Date.now();
+  if (clientState.bidInFlight || now < clientState.bidCooldownUntil) return;
+
+  const myTeam = room.teams.find((t) => t.id === clientState.myTeamId && !t.isBot);
+  if (!myTeam || room.highestTeamId === myTeam.id) return;
+
+  const expectedAmount = room.highestTeamId ? room.nextBid : room.currentBid;
+  const lotKey = `${room.currentPlayer.key}-${room.currentIndex}`;
+
+  clientState.bidInFlight = true;
+  clientState.bidCooldownUntil = now + 220;
+  $("btn-bid").disabled = true;
+
+  socket.emit("bid:place", {
+    lotKey,
+    bidSeq: room.bidSeq,
+    expectedAmount,
+  });
+
+  setTimeout(() => {
+    clientState.bidInFlight = false;
+    if (clientState.room) renderAuction(clientState.room);
+  }, 850);
+};
+
 $("btn-top-pause").onclick = () => socket.emit("auction:pause");
 $("btn-top-end").onclick = () => {
   if (confirm("Are you sure you want to end the auction now?")) socket.emit("auction:end");
@@ -1031,9 +1078,10 @@ function renderAuctionTeams(room) {
                   typeof getRoleBadgesHTML === "function" && layout
                     ? getRoleBadgesHTML(layout, p.key || p.id || `${p.name}-${p._idx}`)
                     : "";
+                const osTag = p.nationality === "Overseas" ? ` <span class="badge badge-os">Overseas ✈️</span>` : "";
                 return `
                   <div class="list-item">
-                    <span><strong>${p.name}</strong>${roleBadges} <span class="muted">(${role})</span></span>
+                    <span><strong>${p.name}</strong>${roleBadges}${osTag} <span class="muted">(${role})</span></span>
                     <span class="mono" style="color:var(--gold);">${priceText}</span>
                   </div>`;
               })
@@ -1068,8 +1116,6 @@ function renderAuctionTeams(room) {
     window.viewSquad(clientState.selectedSquadTeamId);
   }
 }
-
-
 
 window.viewSquad = (teamId) => {
   const room = clientState.room;
@@ -1107,7 +1153,7 @@ window.viewSquad = (teamId) => {
       .map(
         (p) => `
         <div class="list-item">
-          <span><strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)} <span class="muted">• ${p.country || p.nationality || "—"}, ${p.age || "?"}y</span></span>
+          <span><strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)} <span class="muted">• ${p.nationality === "Overseas" ? "Overseas ✈️" : p.country || "India"}, ${p.age || "?"}y</span></span>
           <strong class="mono" style="color:var(--gold);">${fmtCr(p.price)}</strong>
         </div>`
       )
@@ -1116,11 +1162,102 @@ window.viewSquad = (teamId) => {
   $("squad-view-list").innerHTML = html;
 };
 
+function hasRecentUserActivity(room, now = Date.now()) {
+  const list = Array.isArray(room?.activities) ? room.activities : [];
+  return list.some((item) => {
+    if (!item || typeof item === "string") return false;
+    const isUserMsg = item.kind === "chat" || item.kind === "request";
+    return isUserMsg && now - Number(item.createdAt || 0) < ACTIVITY_HIGHLIGHT_MS;
+  });
+}
+
+function syncActivitiesTabDot(room) {
+  const tabBtn = document.querySelector('.tab-btn[data-tab="activities"]');
+  if (!tabBtn) return;
+
+  let dot = tabBtn.querySelector(".tab-alert-dot");
+  const showDot = hasRecentUserActivity(room);
+
+  if (showDot && !dot) {
+    dot = document.createElement("span");
+    dot.className = "tab-alert-dot";
+    dot.setAttribute("aria-label", "New user message or request");
+    tabBtn.appendChild(dot);
+  } else if (!showDot && dot) {
+    dot.remove();
+  }
+}
+
 function renderActivities(room) {
-  $("activity-feed").innerHTML = (room.activities || [])
-    .map((line) => `<div class="feed-line">${line}</div>`)
+  const now = Date.now();
+  const list = Array.isArray(room.activities) ? room.activities : [];
+  const feedEl = $("activity-feed");
+  if (!feedEl) return;
+
+  syncActivitiesTabDot(room);
+
+  const recentUserMsgs = list.filter((item) => {
+    if (!item || typeof item === "string") return false;
+    const isUserMsg = item.kind === "chat" || item.kind === "request";
+    return isUserMsg && now - Number(item.createdAt || 0) < ACTIVITY_HIGHLIGHT_MS;
+  });
+
+  let bannerEl = $("activity-user-highlights");
+  if (!bannerEl && feedEl.parentElement) {
+    bannerEl = document.createElement("div");
+    bannerEl.id = "activity-user-highlights";
+    bannerEl.className = "user-highlights-strip hidden";
+    feedEl.parentElement.insertBefore(bannerEl, feedEl);
+  }
+
+  if (bannerEl) {
+    if (recentUserMsgs.length) {
+      bannerEl.classList.remove("hidden");
+      bannerEl.innerHTML =
+        `<div class="user-highlights-title">Pinned User Messages &amp; Requests (60s)</div>` +
+        recentUserMsgs
+          .slice(-4)
+          .map((item) => {
+            const secLeft = Math.max(
+              1,
+              Math.ceil((ACTIVITY_HIGHLIGHT_MS - (now - Number(item.createdAt || 0))) / 1000)
+            );
+            return `<div class="feed-line feed-${item.kind} feed-highlight">${item.html} <span class="mono muted" style="float:right;">${secLeft}s</span></div>`;
+          })
+          .join("");
+    } else {
+      bannerEl.classList.add("hidden");
+      bannerEl.innerHTML = "";
+    }
+  }
+
+  feedEl.innerHTML = list
+    .map((item) => {
+      if (typeof item === "string") {
+        return `<div class="feed-line">${item}</div>`;
+      }
+      const isUserMsg = item.kind === "chat" || item.kind === "request";
+      const isRecent = isUserMsg && now - Number(item.createdAt || 0) < ACTIVITY_HIGHLIGHT_MS;
+      const cls = [
+        "feed-line",
+        item.kind === "chat" ? "feed-chat" : "",
+        item.kind === "request" ? "feed-request" : "",
+        isRecent ? "feed-highlight" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return `<div class="${cls}">${item.html}</div>`;
+    })
     .join("");
 }
+
+setInterval(() => {
+  if (!clientState.room) return;
+  syncActivitiesTabDot(clientState.room);
+  if (!$("tab-activities")?.classList.contains("hidden")) {
+    renderActivities(clientState.room);
+  }
+}, 2000);
 
 $("btn-send-chat").onclick = () => {
   const input = $("chat-input");
@@ -1317,8 +1454,9 @@ $("btn-copy-xi-text").onclick = async () => {
   for (let i = 0; i < 11; i++) {
     const p = team.xiSlots[i];
     if (p) {
-      const nat = p.nationality === "Overseas" ? "Overseas" : "Indian";
-      lines.push(`${i + 1}. ${p.name}${getRolePlainTags(layout, p.key)} - ${p.role} - ${nat}`);
+      const roleTag = getRolePlainTags(layout, p.key);
+      const osIcon = p.nationality === "Overseas" ? " ✈️" : "";
+      lines.push(`${i + 1}. ${p.name}${roleTag}${osIcon}`);
     } else {
       lines.push(`${i + 1}. Empty Slot`);
     }
@@ -1329,8 +1467,9 @@ $("btn-copy-xi-text").onclick = async () => {
     lines.push("None");
   } else {
     team.subSlots.forEach((p, idx) => {
-      const nat = p.nationality === "Overseas" ? "Overseas" : "Indian";
-      lines.push(`Sub${idx + 1} - ${p.name}${getRolePlainTags(layout, p.key)} - ${p.role} - ${nat}`);
+      const roleTag = getRolePlainTags(layout, p.key);
+      const osIcon = p.nationality === "Overseas" ? " ✈️" : "";
+      lines.push(`Sub${idx + 1} - ${p.name}${roleTag}${osIcon}`);
     });
   }
 
@@ -1569,6 +1708,25 @@ function renderSettings(room) {
   $("btn-settings-skip-player").disabled = !host || !hasPlayer;
   $("btn-settings-skip-set").disabled = !host || !hasPlayer;
 
+  const unsoldBtn = $("btn-settings-start-unsold");
+  if (unsoldBtn) {
+    unsoldBtn.disabled = !host || !room.unsoldRoundAvailable;
+  }
+
+  const transferWrap = $("host-transfer-wrap");
+  const transferSelect = $("select-transfer-host");
+  if (transferWrap && transferSelect) {
+    const candidates = room.teams.filter(
+      (t) => !t.isBot && t.online && t.socketId !== room.hostSocketId
+    );
+    transferWrap.classList.toggle("hidden", !clientState.isOriginalHostFlag);
+    transferSelect.innerHTML = candidates.length
+      ? candidates
+          .map((t) => `<option value="${t.id}">${t.id} — ${t.owner || "Player"}</option>`)
+          .join("")
+      : `<option value="">No other online players</option>`;
+  }
+
   $("readonly-rules-summary").innerHTML = `
     <strong>Current Rules (Host Only):</strong> Timer: <strong>${room.bidTime}s</strong> •
     Increments: ${room.incrementRules.map((r) => `₹${r.min}–${r.max} Cr → +₹${r.inc} Cr`).join(" | ")}
@@ -1583,6 +1741,12 @@ function renderSettings(room) {
     renderRulesInto("increment-rules-container", "rule-input");
   }
 }
+
+$("btn-transfer-host")?.addEventListener("click", () => {
+  const targetTeamId = $("select-transfer-host")?.value;
+  if (!targetTeamId) return showToast("Select an online player first.");
+  socket.emit("room:transferHost", { targetTeamId });
+});
 
 $("increment-rules-container").addEventListener("input", () => {
   clientState.settingsDirty = true;
@@ -1630,6 +1794,9 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
     btn.classList.add("active");
     $(`tab-${btn.dataset.tab}`).classList.remove("hidden");
+    if (btn.dataset.tab === "activities" && clientState.room) {
+      renderActivities(clientState.room);
+    }
   };
 });
 
@@ -1654,7 +1821,11 @@ function renderPlayersModal(room) {
   const players = room.players || [];
 
   if (clientState.playerFilter === "upcoming") {
-    const upcoming = players.filter((p) => p.status === "upcoming");
+    const upcoming = players.filter((p) => {
+      if (p.status !== "upcoming") return false;
+      if (room.isUnsoldRound) return p.set === "UNSOLD";
+      return true;
+    });
     if (!upcoming.length) {
       container.innerHTML = '<p class="muted">No upcoming players remaining.</p>';
       return;
@@ -1713,7 +1884,7 @@ function renderPlayersModal(room) {
   if (clientState.playerFilter === "unsold") {
     const unsold = players
       .filter((p) => p.status === "unsold")
-      .sort((a, b) => (b.resolvedSeq || 0) - (a.resolvedSeq || 0));
+      .sort((a, b) => (Number(b.basePrice) || 0) - (Number(a.basePrice) || 0));
 
     if (!unsold.length) {
       container.innerHTML = '<p class="muted">No unsold players yet.</p>';
@@ -1761,6 +1932,11 @@ window.toggleSummaryOpen = (teamId, isOpen) => {
 };
 
 function renderSummary(room) {
+  const summaryUnsoldBtn = $("btn-summary-start-unsold");
+  if (summaryUnsoldBtn) {
+    summaryUnsoldBtn.classList.toggle("hidden", !isHost() || !room.unsoldRoundAvailable);
+  }
+
   const summaryCategories = [
     { key: "Wicketkeeper", label: "WK (Wicketkeepers)" },
     { key: "Batter", label: "BAT (Batters)" },

@@ -127,6 +127,7 @@
             <span class="muted mono" id="stage-num">1 / 318</span>
           </div>
           <div class="top-controls">
+            <span id="host-recovery-banner" class="hidden"></span>
             <button class="btn-warning btn-sm" id="btn-top-pause" type="button">Pause</button>
             <button class="btn-ghost btn-sm" id="btn-buzzer-toggle" type="button" title="Alert buzzer below 5s">🔔 ON</button>
             <button class="btn-danger btn-sm" id="btn-top-end" type="button">End</button>
@@ -271,6 +272,14 @@
               <div class="row">
                 <button class="btn-warning btn-sm" id="btn-settings-skip-player" type="button">Skip Current Player</button>
                 <button class="btn-warning btn-sm" id="btn-settings-skip-set" type="button">Skip Current Set</button>
+                <button class="btn-primary btn-sm" id="btn-settings-start-unsold" type="button">Start Unsold Auction</button>
+              </div>
+              <div id="host-transfer-wrap" class="hidden" style="margin-top: 12px;">
+                <label for="select-transfer-host">Transfer Host Control (Original Host)</label>
+                <div class="row">
+                  <select id="select-transfer-host" style="max-width: 280px;"></select>
+                  <button class="btn-ghost btn-sm" id="btn-transfer-host" type="button">Transfer Host</button>
+                </div>
               </div>
             </div>
 
@@ -324,7 +333,10 @@
             <h1>Auction Ended — Final Squads</h1>
             <p class="muted">Complete summary for all 10 official IPL teams.</p>
           </div>
-          <button class="btn-primary" id="btn-back-lobby-summary" type="button">Back to Lobby</button>
+          <div class="row">
+            <button class="btn-primary hidden" id="btn-summary-start-unsold" type="button">Start Unsold Auction</button>
+            <button class="btn-ghost" id="btn-back-lobby-summary" type="button">Back to Lobby</button>
+          </div>
         </div>
       </div>
       <div class="summary-grid" id="summary-teams-grid"></div>

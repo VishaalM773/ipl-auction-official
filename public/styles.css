@@ -172,7 +172,6 @@ h3 {
   background: linear-gradient(90deg, var(--gold), #fff7cc, var(--cyan), var(--emerald));
 }
 
-/* Compact Join with Code Strip */
 .join-strip {
   display: flex;
   flex-wrap: wrap;
@@ -314,7 +313,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .ping-pill { color: var(--emerald); background: var(--surface-sunk); }
 .set-chip { border-radius: 8px; color: #090d16; background: var(--gold); border-color: transparent; font-weight: 800; }
 
-/* Waiting & Squads Grid */
 .teams-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -371,7 +369,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   gap: 8px;
 }
 
-/* Auction Stage */
 .stage-top {
   display: flex;
   justify-content: space-between;
@@ -428,7 +425,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
 .player-meta-inline { font-size: 0.78rem; color: var(--muted); font-weight: 600; margin-top: 3px; }
 
-/* Bid Bar */
 .bid-bar-wrap {
   position: relative;
   margin-top: 10px;
@@ -528,7 +524,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .lot-stamp-sub { font-size: 0.88rem; font-weight: 700; margin-top: 4px; }
 .bid-limit-alert { margin-top: 7px; color: #f87171; font-size: 0.78rem; font-weight: 700; }
 
-/* Purse strip */
 .analytics-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -554,7 +549,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .analytic-val { font-size: 0.88rem; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .analytic-sub { font-size: 0.62rem; color: var(--muted); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Tabs & Inspector */
 .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
 .tab-btn { padding: 8px 5px; font-size: 0.76rem; background: var(--surface-sunk); border: 1px solid var(--border); color: var(--muted); }
 .tab-btn.active { background: linear-gradient(135deg, #fde047, #f59e0b); color: #140e02; border-color: transparent; }
@@ -578,8 +572,30 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   margin-bottom: 8px;
 }
 
-.feed-line { padding: 6px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.12); font-size: 0.82rem; }
-.feed-line:last-child { border-bottom: none; }
+.feed-line { padding: 6px 8px; border-bottom: 1px solid rgba(148, 163, 184, 0.12); font-size: 0.82rem; border-radius: 8px; margin-bottom: 4px; }
+.feed-line:last-child { border-bottom: none; margin-bottom: 0; }
+
+.feed-chat {
+  background: rgba(56, 189, 248, 0.12);
+  border-left: 3px solid var(--cyan);
+}
+
+.feed-request {
+  background: rgba(250, 204, 21, 0.14);
+  border-left: 3px solid var(--gold);
+}
+
+.feed-highlight {
+  background: linear-gradient(90deg, rgba(250, 204, 21, 0.28), rgba(56, 189, 248, 0.18));
+  border: 1px solid rgba(250, 204, 21, 0.7);
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.24);
+  animation: userMsgPulse 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes userMsgPulse {
+  from { filter: brightness(1); }
+  to { filter: brightness(1.18); }
+}
 
 .chat-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
 
@@ -709,7 +725,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   .tab-btn { padding: 10px 8px; font-size: 0.86rem; }
   .toast { left: auto; right: 20px; bottom: 20px; max-width: 360px; }
 }
-/* === Exact Alignment Fix (auction18.png) === */
+
 .team-tile {
   display: flex;
   flex-direction: column;
@@ -738,7 +754,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   white-space: nowrap;
 }
 
-/* === Collapsible Dropdown Squads === */
 #auction-teams-grid {
   display: flex;
   flex-direction: column;
@@ -809,4 +824,47 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
 #selected-squad-view {
   display: none !important;
+}
+.user-highlights-strip {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(250, 204, 21, 0.72);
+  background: rgba(250, 204, 21, 0.12);
+}
+
+.user-highlights-title {
+  font-family: "Chakra Petch", "Outfit", sans-serif;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--gold);
+  margin-bottom: 6px;
+}
+
+.msg-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.64rem;
+  font-weight: 800;
+  color: #090d16;
+  background: var(--gold);
+}
+
+.msg-tag-req {
+  background: #38bdf8;
+}
+.tab-alert-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: #ef4444;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.28), 0 0 8px rgba(239, 68, 68, 0.9);
+  vertical-align: middle;
 }

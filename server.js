@@ -19,6 +19,7 @@ const STRICT_SET_ORDER = [
   "BA3", "AL3", "WK3", "FA3", "SP3", "UBA3", "UAL3", "UWK3", "UFA3", "USP3",
   "BA4", "AL4", "WK4", "FA4", "SP4", "UBA4", "UAL4", "UWK4", "UFA4", "USP4",
   "BA5", "AL5", "WK5", "FA5", "SP5", "UBA5", "UAL5", "UWK5", "UFA5", "USP5",
+  "UNSOLD",
 ];
 
 const BOT_NAMES = [
@@ -91,6 +92,15 @@ function makeCode() {
 
 function makeToken() {
   return crypto.randomBytes(12).toString("hex");
+}
+
+function pushActivity(room, html, kind = "system") {
+  room.activities.push({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    html,
+    kind,
+    createdAt: Date.now(),
+  });
 }
 
 function shuffleInPlace(arr) {
@@ -168,8 +178,7 @@ function createRoomObject(socketId, cfg = {}) {
     });
 
   const drawOrder = buildSetShuffledDrawOrder(players);
-
-  return {
+  const room = {
     code,
     edition: "mega_2025",
     roomType: cfg.roomType === "private" ? "private" : "public",
@@ -181,6 +190,8 @@ function createRoomObject(socketId, cfg = {}) {
     hostOnline: true,
     hostOfflineSince: null,
     phase: "WAITING",
+    isUnsoldRound: false,
+    unsoldRoundAvailable: false,
     maxSquad,
     maxOverseas,
     maxPurse,
@@ -190,6 +201,7 @@ function createRoomObject(socketId, cfg = {}) {
     timeLeft: bidTime,
     paused: false,
     resolvingLot: false,
+    bidSeq: 0,
     incrementRules: sanitizeRules(cfg.incrementRules, maxPurse),
     teams: IPL_TEAMS.map((t) => ({
       ...t,
@@ -211,11 +223,13 @@ function createRoomObject(socketId, cfg = {}) {
     nextBid: 0,
     highestTeamId: null,
     resolvedCounter: 0,
-    activities: [`Room #${code} created.`],
+    activities: [],
     timerHandle: null,
     nextLotTimeout: null,
     botTimeout: null,
   };
+  pushActivity(room, `Room #${code} created.`, "system");
+  return room;
 }
 
 function publicRoomsSummary() {
@@ -235,6 +249,7 @@ function broadcastLobby() {
 }
 
 function serializeRoom(room) {
+  const unsoldCount = room.players.filter((p) => p.status === "unsold").length;
   return {
     code: room.code,
     edition: "mega_2025",
@@ -245,6 +260,9 @@ function serializeRoom(room) {
     hostOnline: room.hostOnline,
     hostOfflineSince: room.hostOfflineSince,
     phase: room.phase,
+    isUnsoldRound: room.isUnsoldRound,
+    unsoldRoundAvailable: !room.isUnsoldRound && unsoldCount > 0,
+    unsoldCount,
     maxSquad: room.maxSquad,
     maxOverseas: room.maxOverseas,
     maxPurse: room.maxPurse,
@@ -253,6 +271,7 @@ function serializeRoom(room) {
     timerEndsAt: room.timerEndsAt,
     timeLeft: room.timeLeft,
     paused: room.paused,
+    bidSeq: room.bidSeq,
     incrementRules: room.incrementRules,
     teams: room.teams.map(({ socketId, ownerToken, ...rest }) => rest),
     players: room.players,
@@ -384,6 +403,7 @@ function applyBid(room, team, bidAmount) {
     return { ok: false, reason: `Insufficient purse (₹${team.purse.toFixed(2)} Cr left).` };
   }
 
+  room.bidSeq += 1;
   room.highestTeamId = team.id;
   room.currentBid = +Number(bidAmount).toFixed(2);
   const inc = getDynamicIncrement(room.incrementRules, room.currentBid, room.maxPurse);
@@ -403,8 +423,10 @@ function applyBid(room, team, bidAmount) {
   room.timerDurationMs = maxMs;
   room.timeLeft = +(newRemMs / 1000).toFixed(2);
 
-  room.activities.push(
-    `<strong>${team.id}</strong>${team.isBot ? " [BOT]" : ""} bid ₹${room.currentBid.toFixed(2)} Cr for <strong>${room.currentPlayer.name}</strong> (+${(actualAddedMs / 1000).toFixed(2)}s)`
+  pushActivity(
+    room,
+    `<strong>${team.id}</strong>${team.isBot ? " [BOT]" : ""} bid ₹${room.currentBid.toFixed(2)} Cr for <strong>${room.currentPlayer.name}</strong> (+${(actualAddedMs / 1000).toFixed(2)}s)`,
+    "bid"
   );
 
   io.to(room.code).emit("room:state", serializeRoom(room));
@@ -426,7 +448,7 @@ function startNextLotFromDraw(room, pos) {
     room.phase = "ENDED";
     room.currentPlayer = null;
     room.timerEndsAt = null;
-    room.activities.push("Auction finished!");
+    pushActivity(room, "Auction finished!", "system");
     io.to(room.code).emit("room:state", serializeRoom(room));
     broadcastLobby();
     return;
@@ -460,6 +482,35 @@ function startNextLotFromDraw(room, pos) {
     });
     if (remMs <= 0) resolveCurrentLot(room);
   }, 400);
+}
+
+function startUnsoldRound(room) {
+  const unsoldIndices = room.players
+    .map((p, idx) => ({ p, idx }))
+    .filter(({ p }) => p.status === "unsold")
+    .sort((a, b) => (Number(b.p.basePrice) || 0) - (Number(a.p.basePrice) || 0))
+    .map(({ p, idx }) => {
+      p.status = "upcoming";
+      p.set = "UNSOLD";
+      return idx;
+    });
+
+  if (!unsoldIndices.length) return false;
+
+  clearRoomTimers(room);
+  room.isUnsoldRound = true;
+  room.phase = "LIVE";
+  room.drawOrder = unsoldIndices;
+  room.drawPos = 0;
+  room.bidSeq += 1;
+  pushActivity(
+    room,
+    `Unsold players auction started! (${unsoldIndices.length} players, highest base price first)`,
+    "system"
+  );
+  broadcastLobby();
+  startNextLotFromDraw(room, 0);
+  return true;
 }
 
 function resolveCurrentLot(room) {
@@ -500,8 +551,10 @@ function resolveCurrentLot(room) {
     const totalSpent = winner.squad.reduce((sum, item) => sum + Number(item.price || 0), 0);
     winner.purse = +Math.max(0, (winner.initialPurse ?? room.maxPurse) - totalSpent).toFixed(2);
 
-    room.activities.push(
-      `SOLD: <strong>${player.name}</strong> to <strong>${winner.id}</strong>${winner.isBot ? " [BOT]" : ""} for ₹${price.toFixed(2)} Cr`
+    pushActivity(
+      room,
+      `SOLD: <strong>${player.name}</strong> to <strong>${winner.id}</strong>${winner.isBot ? " [BOT]" : ""} for ₹${price.toFixed(2)} Cr`,
+      "sale"
     );
     io.to(room.code).emit("auction:gavel", {
       isSold: true,
@@ -511,7 +564,7 @@ function resolveCurrentLot(room) {
     });
   } else if (!winner) {
     player.status = "unsold";
-    room.activities.push(`UNSOLD: <strong>${player.name}</strong>`);
+    pushActivity(room, `UNSOLD: <strong>${player.name}</strong>`, "sale");
     io.to(room.code).emit("auction:gavel", {
       isSold: false,
       title: "UNSOLD",
@@ -585,7 +638,6 @@ io.on("connection", (socket) => {
     const cleanName = String(username || "").trim();
     const token = sessionToken || makeToken();
 
-    // Match existing seat strictly by ownerToken (never by duplicate username)
     const existing = token
       ? room.teams.find((t) => !t.isBot && t.ownerToken === token)
       : null;
@@ -677,8 +729,10 @@ io.on("connection", (socket) => {
     room.hostOfflineSince = null;
     room.host = claimantTeam.owner || socket.data.username || claimantTeam.id;
 
-    room.activities.push(
-      `Host failover: <strong>${claimantTeam.id} (${room.host})</strong> took temporary host control while original host is offline.`
+    pushActivity(
+      room,
+      `Host failover: <strong>${claimantTeam.id} (${room.host})</strong> took temporary host control while original host is offline.`,
+      "system"
     );
     io.to(room.code).emit("room:state", serializeRoom(room));
   });
@@ -695,8 +749,45 @@ io.on("connection", (socket) => {
     room.hostOfflineSince = null;
     room.host = socket.data.username || room.originalHostName || room.host;
 
-    room.activities.push(`Original host <strong>${room.host}</strong> reclaimed host control.`);
+    pushActivity(room, `Original host <strong>${room.host}</strong> reclaimed host control.`, "system");
     io.to(room.code).emit("room:state", serializeRoom(room));
+  });
+
+  socket.on("room:transferHost", ({ targetTeamId } = {}) => {
+    const room = rooms.get(socket.data.roomCode);
+    if (!room) return;
+    if (!isOriginalHost(room, socket)) {
+      return socket.emit("error:msg", "Only the original host can transfer host control.");
+    }
+    const target = room.teams.find((t) => t.id === targetTeamId && !t.isBot && t.online && t.ownerToken);
+    if (!target) {
+      return socket.emit("error:msg", "Select an online human player to transfer host control to.");
+    }
+    room.hostToken = target.ownerToken;
+    room.hostSocketId = target.socketId;
+    room.hostOnline = true;
+    room.hostOfflineSince = null;
+    room.host = target.owner || target.id;
+
+    pushActivity(
+      room,
+      `Host transferred: <strong>${target.id} (${room.host})</strong> is now the active room host.`,
+      "system"
+    );
+    if (target.socketId) {
+      io.to(target.socketId).emit("host:status", {
+        isHost: true,
+        isOriginalHost: false,
+        canReclaim: false,
+      });
+    }
+    socket.emit("host:status", {
+      isHost: false,
+      isOriginalHost: true,
+      canReclaim: true,
+    });
+    io.to(room.code).emit("room:state", serializeRoom(room));
+    broadcastLobby();
   });
 
   socket.on("room:leave", () => {
@@ -775,7 +866,7 @@ io.on("connection", (socket) => {
     team.socketId = null;
     team.online = true;
 
-    room.activities.push(`Host added <strong>${botName}</strong> to <strong>${team.id}</strong>.`);
+    pushActivity(room, `Host added <strong>${botName}</strong> to <strong>${team.id}</strong>.`, "system");
     io.to(room.code).emit("room:state", serializeRoom(room));
     broadcastLobby();
     if (room.phase === "LIVE") scheduleBotBid(room);
@@ -796,7 +887,7 @@ io.on("connection", (socket) => {
     team.socketId = null;
     team.online = false;
 
-    room.activities.push(`Host removed <strong>${oldName}</strong> from <strong>${team.id}</strong>.`);
+    pushActivity(room, `Host removed <strong>${oldName}</strong> from <strong>${team.id}</strong>.`, "system");
     io.to(room.code).emit("room:state", serializeRoom(room));
     broadcastLobby();
   });
@@ -814,9 +905,33 @@ io.on("connection", (socket) => {
     if (room.phase === "LIVE") return cb?.({ ok: true });
 
     room.phase = "LIVE";
-    room.activities.push("Auction started! Players are drawn in strict IPL set order.");
+    room.isUnsoldRound = false;
+    pushActivity(room, "Auction started! Players are drawn in strict IPL set order.", "system");
     broadcastLobby();
     startNextLotFromDraw(room, 0);
+    cb?.({ ok: true });
+  });
+
+  socket.on("auction:startUnsold", (cb) => {
+    const room = rooms.get(socket.data.roomCode);
+    if (!room) return cb?.({ ok: false, error: "Room not found." });
+    if (!isSocketHost(room, socket)) {
+      return cb?.({ ok: false, error: "Only the host can start the unsold auction." });
+    }
+    if (room.isUnsoldRound) {
+      return cb?.({ ok: false, error: "Unsold auction is already in progress." });
+    }
+
+    if (room.phase === "LIVE" && room.currentPlayer && room.currentPlayer.status === "live") {
+      room.resolvedCounter += 1;
+      room.currentPlayer.status = "unsold";
+      room.currentPlayer.resolvedSeq = room.resolvedCounter;
+    }
+
+    const started = startUnsoldRound(room);
+    if (!started) {
+      return cb?.({ ok: false, error: "No unsold players available." });
+    }
     cb?.({ ok: true });
   });
 
@@ -830,7 +945,7 @@ io.on("connection", (socket) => {
     room.resolvedCounter += 1;
     player.status = "unsold";
     player.resolvedSeq = room.resolvedCounter;
-    room.activities.push(`SKIPPED (Host): <strong>${player.name}</strong>`);
+    pushActivity(room, `SKIPPED (Host): <strong>${player.name}</strong>`, "system");
 
     io.to(room.code).emit("auction:gavel", {
       isSold: false,
@@ -858,8 +973,10 @@ io.on("connection", (socket) => {
       }
     }
 
-    room.activities.push(
-      `SET SKIPPED (Host): <strong>${currentSet}</strong> (${skippedCount} players skipped)`
+    pushActivity(
+      room,
+      `SET SKIPPED (Host): <strong>${currentSet}</strong> (${skippedCount} players skipped)`,
+      "system"
     );
     io.to(room.code).emit("auction:gavel", {
       isSold: false,
@@ -870,14 +987,41 @@ io.on("connection", (socket) => {
     startNextLotFromDraw(room, room.drawPos + 1);
   });
 
-  socket.on("bid:place", () => {
+  socket.on("bid:place", (payload = {}) => {
     const room = rooms.get(socket.data.roomCode);
-    if (!room || room.phase !== "LIVE" || room.paused || !room.currentPlayer) return;
+    if (!room || room.phase !== "LIVE" || room.paused || room.resolvingLot || !room.currentPlayer) return;
+
+    const expectedLotKey = payload?.lotKey;
+    const expectedBidSeq = payload?.bidSeq;
+    const expectedAmount = Number(payload?.expectedAmount);
+    const currentLotKey = `${room.currentPlayer.key}-${room.drawPos}`;
+
+    if (expectedLotKey && expectedLotKey !== currentLotKey) {
+      return socket.emit("bid:alert", "Lot changed — stale bid ignored.");
+    }
 
     const team = room.teams.find((t) => t.socketId === socket.id && !t.isBot);
     if (!team || room.highestTeamId === team.id) return;
 
     const bidAmount = room.highestTeamId ? room.nextBid : room.currentBid;
+
+    if (typeof expectedBidSeq === "number") {
+      if (expectedBidSeq < room.bidSeq - 1 || expectedBidSeq > room.bidSeq) {
+        return socket.emit("bid:alert", "Bid updated — stale bid ignored.");
+      }
+    }
+
+    if (Number.isFinite(expectedAmount) && expectedAmount > 0) {
+      const step = getDynamicIncrement(room.incrementRules, bidAmount, room.maxPurse);
+      const maxFairJump = Math.max(step, 0.5);
+      if (bidAmount - expectedAmount > maxFairJump + 0.001) {
+        return socket.emit("bid:alert", "Price jumped — stale bid ignored.");
+      }
+      if (expectedAmount - bidAmount > 0.001) {
+        return socket.emit("bid:alert", "Stale bid ignored.");
+      }
+    }
+
     const res = applyBid(room, team, bidAmount);
     if (!res.ok) socket.emit("bid:alert", res.reason);
   });
@@ -932,19 +1076,34 @@ io.on("connection", (socket) => {
     io.to(room.code).emit("room:state", serializeRoom(room));
   });
 
-  socket.on("settings:request", ({ type, note } = {}) => {
+  socket.on("settings:request", (payload = {}) => {
     const room = rooms.get(socket.data.roomCode);
     if (!room) return;
+    const type = String(payload?.type || "Setting").trim();
+    const note = String(payload?.note || "").trim();
+    if (!note) return socket.emit("error:msg", "Enter a suggested value or reason.");
     const team = room.teams.find((t) => t.socketId === socket.id);
-    room.activities.push(`Request from <strong>${team?.id || "Spectator"}</strong> (${type}): ${note}`);
+    const sender = team?.id || socket.data.username || "Spectator";
+    pushActivity(
+      room,
+      `<span class="msg-tag msg-tag-req">REQUEST</span> Request from <strong>${sender}</strong> (${type}): ${note}`,
+      "request"
+    );
     io.to(room.code).emit("room:state", serializeRoom(room));
   });
 
   socket.on("chat:send", (msg) => {
     const room = rooms.get(socket.data.roomCode);
     if (!room) return;
+    const clean = String(msg || "").trim().slice(0, 200);
+    if (!clean) return;
     const team = room.teams.find((t) => t.socketId === socket.id);
-    room.activities.push(`<strong>${team?.id || socket.data.username || "Guest"}:</strong> ${String(msg).slice(0, 200)}`);
+    const sender = team?.id || socket.data.username || "Guest";
+    pushActivity(
+      room,
+      `<span class="msg-tag">CHAT</span> <strong>${sender}:</strong> ${clean}`,
+      "chat"
+    );
     io.to(room.code).emit("room:state", serializeRoom(room));
   });
 
