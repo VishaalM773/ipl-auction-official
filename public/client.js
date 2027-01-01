@@ -36,14 +36,6 @@ function clearRoomSession() {
   saveSession({ roomCode: null, teamId: null });
 }
 
-function clearSession() {
-  try {
-    localStorage.removeItem(SESSION_STORAGE_KEY);
-  } catch {
-    // Ignore storage errors
-  }
-}
-
 const savedSession = loadSession();
 const savedUsername = (() => {
   try {
@@ -80,6 +72,8 @@ const clientState = {
   set11Layouts: {},
   summaryViews: {},
   summaryOpen: {},
+  unsoldCandidates: [],
+  unsoldSelectedKeys: new Set(),
   toastHandle: null,
   panelAnimHandle: null,
   creatingRoom: false,
@@ -201,6 +195,19 @@ function saveTeamLayout(roomCode, teamId, layout) {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+function syncLayoutToServer(room, team) {
+  if (!room || !team || team.isBot) return;
+  if (team.id !== clientState.myTeamId) return;
+  socket.emit("set11:sync", {
+    teamId: team.id,
+    xiKeys: team.xiSlots.map((p) => (p ? p.key : null)),
+    subKeys: team.subSlots.map((p) => p.key),
+    captainKey: team.roles?.captainKey || null,
+    viceCaptainKey: team.roles?.viceCaptainKey || null,
+    wkKey: team.roles?.wkKey || null,
+  });
 }
 
 function getRoleBadgesHTML(layout, playerKey) {
@@ -346,11 +353,11 @@ function attemptAutoRejoin() {
   }
 
   const sess = loadSession();
-  if (sess.roomCode === urlRoom && sess.sessionToken) {
+  if (sess.sessionToken || clientState.username || sess.username) {
     socket.emit("room:rejoin", {
       code: urlRoom,
       username: clientState.username || sess.username || "",
-      sessionToken: sess.sessionToken,
+      sessionToken: sess.sessionToken || clientState.sessionToken || "",
     });
     return;
   }
@@ -558,6 +565,72 @@ socket.on("team:claimed", ({ teamId, sessionToken }) => {
   showToast(`Joined as ${teamId}!`);
 });
 
+// Selective Unsold Auction Modal
+socket.on("auction:unsoldSelectionPrompt", ({ players = [] }) => {
+  if (!isHost() || !players.length) return;
+  clientState.unsoldCandidates = players;
+  clientState.unsoldSelectedKeys = new Set(players.map((p) => p.key));
+  renderUnsoldSelectionModal();
+  $("modal-unsold-select")?.classList.remove("hidden");
+});
+
+function renderUnsoldSelectionModal() {
+  const listEl = $("unsold-select-list");
+  const countEl = $("unsold-select-count");
+  if (!listEl || !countEl) return;
+
+  const total = clientState.unsoldCandidates.length;
+  const selected = clientState.unsoldSelectedKeys.size;
+  countEl.textContent = `${selected} / ${total} selected`;
+
+  listEl.innerHTML = clientState.unsoldCandidates
+    .map((p) => {
+      const checked = clientState.unsoldSelectedKeys.has(p.key) ? "checked" : "";
+      const osTag = p.nationality === "Overseas" ? ` <span class="badge badge-os">OS</span>` : "";
+      return `
+        <label class="unsold-check-row">
+          <span class="row" style="gap: 8px; flex: 1; min-width: 0;">
+            <input type="checkbox" data-unsold-key="${p.key}" ${checked} />
+            <span><strong>${p.name}</strong>${osTag} <span class="muted">• ${p.role}</span></span>
+          </span>
+          <span class="mono" style="color: var(--gold);">Base ${fmtCr(p.basePrice)}</span>
+        </label>`;
+    })
+    .join("");
+
+  listEl.querySelectorAll("input[data-unsold-key]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const key = cb.dataset.unsoldKey;
+      if (cb.checked) clientState.unsoldSelectedKeys.add(key);
+      else clientState.unsoldSelectedKeys.delete(key);
+      countEl.textContent = `${clientState.unsoldSelectedKeys.size} / ${total} selected`;
+    });
+  });
+}
+
+$("btn-unsold-select-all")?.addEventListener("click", () => {
+  clientState.unsoldSelectedKeys = new Set(clientState.unsoldCandidates.map((p) => p.key));
+  renderUnsoldSelectionModal();
+});
+
+$("btn-unsold-clear-all")?.addEventListener("click", () => {
+  clientState.unsoldSelectedKeys = new Set();
+  renderUnsoldSelectionModal();
+});
+
+$("btn-cancel-unsold-select")?.addEventListener("click", () => {
+  $("modal-unsold-select")?.classList.add("hidden");
+});
+
+$("btn-confirm-unsold-select")?.addEventListener("click", () => {
+  const keys = [...clientState.unsoldSelectedKeys];
+  if (!keys.length) return showToast("Select at least one unsold player.");
+  $("modal-unsold-select")?.classList.add("hidden");
+  socket.emit("auction:startUnsold", { playerKeys: keys }, (res) => {
+    if (res && res.ok === false) showToast(res.error || "Unable to start unsold auction.");
+  });
+});
+
 socket.on("auction:gavel", ({ isSold, title, detail, color }) => {
   clientState.lastBeepSec = null;
   clientState.bidInFlight = false;
@@ -757,11 +830,16 @@ $("btn-settings-skip-set").onclick = () => openSkipConfirm("set");
 function openUnsoldConfirm() {
   const room = clientState.room;
   if (!room || !isHost()) return;
-  clientState.pendingSkipAction = "unsold";
-  $("skip-modal-title").textContent = "Start Unsold Auction?";
-  $("skip-modal-text").textContent =
-    "The current auction will end and the unsold players auction will start in descending base price order (highest base price first).";
-  $("modal-skip-confirm").classList.remove("hidden");
+  socket.emit("auction:requestUnsoldList", (res) => {
+    if (res?.ok && Array.isArray(res.players) && res.players.length) {
+      clientState.unsoldCandidates = res.players;
+      clientState.unsoldSelectedKeys = new Set(res.players.map((p) => p.key));
+      renderUnsoldSelectionModal();
+      $("modal-unsold-select")?.classList.remove("hidden");
+    } else {
+      showToast(res?.error || "No unsold players available.");
+    }
+  });
 }
 
 $("btn-settings-start-unsold")?.addEventListener("click", openUnsoldConfirm);
@@ -778,11 +856,6 @@ $("btn-confirm-skip").onclick = () => {
   $("modal-skip-confirm").classList.add("hidden");
   if (action === "player") socket.emit("auction:skipPlayer");
   if (action === "set") socket.emit("auction:skipSet");
-  if (action === "unsold") {
-    socket.emit("auction:startUnsold", (res) => {
-      if (res && res.ok === false) showToast(res.error || "Unable to start unsold auction.");
-    });
-  }
 };
 
 function renderAnalytics(room, p, myTeam) {
@@ -899,7 +972,10 @@ function renderAuction(room) {
 
   if (p) {
     $("stage-set").textContent = p.set;
-    $("stage-num").textContent = `${room.currentIndex + 1} / ${room.totalPlayers}`;
+    const roundTotal = room.isUnsoldRound
+      ? room.unsoldRoundTotal || room.totalPlayers
+      : room.totalPlayers;
+    $("stage-num").textContent = `${room.currentIndex + 1} / ${roundTotal}`;
     $("stage-name").textContent = p.name;
     $("stage-country-age").textContent = `(${p.country} • Age: ${p.age})`;
     $("stage-nat").textContent = p.nationality;
@@ -1270,7 +1346,15 @@ $("btn-send-chat").onclick = () => {
 function ensureSquadSlots(team) {
   const squad = team.squad || [];
   const roomCode = clientState.room?.code;
-  const layout = getTeamLayout(roomCode, team.id);
+  const localLayout = getTeamLayout(roomCode, team.id);
+
+  // Prefer server-synced layout when available (keeps Playing XI order accurate for ALL teams in summary)
+  const serverLayout = team.set11Layout || null;
+  const hasServerLayout =
+    serverLayout &&
+    Array.isArray(serverLayout.xiKeys) &&
+    serverLayout.xiKeys.some(Boolean);
+  const layout = hasServerLayout ? serverLayout : localLayout;
 
   squad.forEach((p, idx) => {
     if (!p.key) p.key = p.id || `${p.name}-${idx}`;
@@ -1280,7 +1364,7 @@ function ensureSquadSlots(team) {
   const used = new Set();
 
   const xiSlots = Array.from({ length: 11 }, (_, i) => {
-    const k = layout.xiKeys[i];
+    const k = layout.xiKeys?.[i];
     if (k && byKey.has(k) && !used.has(k)) {
       used.add(k);
       return byKey.get(k);
@@ -1289,7 +1373,7 @@ function ensureSquadSlots(team) {
   });
 
   const subSlots = [];
-  for (const k of layout.subKeys) {
+  for (const k of layout.subKeys || []) {
     if (k && byKey.has(k) && !used.has(k)) {
       used.add(k);
       subSlots.push(byKey.get(k));
@@ -1345,6 +1429,7 @@ window.toggleTeamRole = (teamId, playerKey, roleType) => {
     subKeys: team.subSlots.map((p) => p.key),
     ...team.roles,
   });
+  syncLayoutToServer(room, team);
   renderSet11(room);
 };
 
@@ -1399,7 +1484,7 @@ function renderSet11(room) {
             <span class="xi-pos mono">${i + 1}</span>
             <div>
               <strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)}
-              <div class="muted" style="font-size:0.74rem;">${p.role} • ${p.nationality === "Overseas" ? "Overseas ✈" : "Indian"}</div>
+              <div class="muted" style="font-size:0.74rem;">${p.role} • ${p.nationality === "Overseas" ? "Overseas ✈️" : "Indian"}</div>
             </div>
           </div>
           ${renderRoleButtonsHTML(team.id, layout, p.key)}
@@ -1429,7 +1514,7 @@ function renderSet11(room) {
             <span class="xi-pos mono" style="color:var(--muted);">S${idx + 1}</span>
             <div>
               <strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)}
-              <div class="muted" style="font-size:0.74rem;">${p.role} • ${p.nationality === "Overseas" ? "Overseas ✈" : "Indian"}</div>
+              <div class="muted" style="font-size:0.74rem;">${p.role} • ${p.nationality === "Overseas" ? "Overseas ✈️" : "Indian"}</div>
             </div>
           </div>
           ${renderRoleButtonsHTML(team.id, layout, p.key)}
@@ -1442,10 +1527,10 @@ function renderSet11(room) {
   bindSet11DragAndDrop(team);
 }
 
-$("btn-copy-xi-text").onclick = async () => {
+window.copyTeamPlaying11 = async (teamId) => {
   const room = clientState.room;
-  const team = room?.teams.find((t) => t.id === clientState.myTeamId && !t.isBot);
-  if (!team) return showToast("Claim a team first.");
+  const team = room?.teams.find((t) => t.id === teamId);
+  if (!team) return showToast("Team not found.");
 
   ensureSquadSlots(team);
   const layout = getTeamLayout(room.code, team.id);
@@ -1476,7 +1561,7 @@ $("btn-copy-xi-text").onclick = async () => {
   const text = lines.join("\n");
   try {
     await navigator.clipboard.writeText(text);
-    showToast("Playing XI & Substitutes copied!");
+    showToast(`${team.id} Playing XI copied!`);
   } catch {
     const ta = document.createElement("textarea");
     ta.value = text;
@@ -1484,8 +1569,13 @@ $("btn-copy-xi-text").onclick = async () => {
     ta.select();
     document.execCommand("copy");
     document.body.removeChild(ta);
-    showToast("Playing XI & Substitutes copied!");
+    showToast(`${team.id} Playing XI copied!`);
   }
+};
+
+$("btn-copy-xi-text").onclick = () => {
+  if (!clientState.myTeamId) return showToast("Claim a team first.");
+  window.copyTeamPlaying11(clientState.myTeamId);
 };
 
 $("btn-download-xi-pdf").onclick = () => {
@@ -1496,62 +1586,69 @@ $("btn-download-xi-pdf").onclick = () => {
   ensureSquadSlots(team);
   const layout = getTeamLayout(room.code, team.id);
   const userName = team.owner || clientState.username || "Player";
+  const squadSize = (team.squad || []).length;
+  const osCount = (team.squad || []).filter((p) => p.nationality === "Overseas").length;
   const totalSpent = +(team.squad || []).reduce((sum, p) => sum + Number(p.price || 0), 0).toFixed(2);
   const amountLeft = +Number(team.purse || 0).toFixed(2);
-  const slotsFilled = team.xiSlots.filter(Boolean).length;
 
   const jsPDF = window.jspdf?.jsPDF;
   if (jsPDF) {
     const doc = new jsPDF({ unit: "pt", format: "a4" });
-    let y = 52;
+    let y = 48;
 
     doc.setFont("helvetica", "bold");
     doc.setFontSize(18);
-    doc.text(`${team.name} - Playing XI`, 40, y);
+    doc.text(`${team.name} (${team.id})`, 40, y);
     y += 20;
 
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(12);
-    doc.text(`By - ${userName}`, 40, y);
-    y += 26;
+    doc.setFontSize(11);
+    doc.text(`Owner: ${userName}`, 40, y);
+    y += 16;
+    doc.text(`Squad Size: ${squadSize}/${room.maxSquad}   |   Overseas: ${osCount}/${room.maxOverseas}`, 40, y);
+    y += 16;
+    doc.text(`Total Purse Spent: Rs.${totalSpent.toFixed(2)} Cr   |   Purse Left: Rs.${amountLeft.toFixed(2)} Cr`, 40, y);
+    y += 24;
 
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(13);
+    doc.text("Playing XI", 40, y);
+    y += 18;
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(11);
     for (let i = 0; i < 11; i++) {
       const p = team.xiSlots[i];
-      const line = p
-        ? `${i + 1}. ${p.name}${getRolePlainTags(layout, p.key)} (${p.nationality === "Overseas" ? "Overseas [✈]" : "Indian"})`
-        : `${i + 1}. Empty Slot`;
-      doc.text(line, 44, y);
-      y += 20;
+      if (p) {
+        const osTag = p.nationality === "Overseas" ? " [OS]" : "";
+        doc.text(`${i + 1}. ${p.name}${getRolePlainTags(layout, p.key)}${osTag}`, 44, y);
+      } else {
+        doc.text(`${i + 1}. Empty Slot`, 44, y);
+      }
+      y += 19;
     }
 
     y += 12;
     doc.setFont("helvetica", "bold");
+    doc.setFontSize(13);
     doc.text("Substitute:", 40, y);
     y += 18;
 
     doc.setFont("helvetica", "normal");
+    doc.setFontSize(11);
     if (!team.subSlots.length) {
-      doc.text("None", 48, y);
-      y += 20;
+      doc.text("None", 44, y);
     } else {
-      team.subSlots.forEach((p) => {
+      team.subSlots.forEach((p, idx) => {
         if (y > 760) {
           doc.addPage();
           y = 50;
         }
-        const natTag = p.nationality === "Overseas" ? "Overseas [✈]" : "Indian";
-        doc.text(`- ${p.name}${getRolePlainTags(layout, p.key)} (${natTag})`, 48, y);
-        y += 19;
+        const osTag = p.nationality === "Overseas" ? " [OS]" : "";
+        doc.text(`Sub${idx + 1} - ${p.name}${getRolePlainTags(layout, p.key)}${osTag}`, 44, y);
+        y += 18;
       });
     }
-
-    y += 16;
-    doc.setFont("helvetica", "bold");
-    doc.text(`Total Amount Spent: ₹${totalSpent.toFixed(2)} Cr`, 40, y);
-    y += 18;
-    doc.text(`Amount Left: ₹${amountLeft.toFixed(2)} Cr`, 40, y);
-    y += 18;
-    doc.text(`Slots Filled: ${slotsFilled} / 11`, 40, y);
 
     doc.save(`${team.id}-Playing-XI-${room.code}.pdf`);
     showToast(`Downloaded ${team.id}-Playing-XI-${room.code}.pdf`);
@@ -1601,7 +1698,7 @@ function movePlayerSlot(team, sourceKey, targetZone, targetPos) {
     subKeys: team.subSlots.map((p) => p.key),
     ...team.roles,
   });
-
+  syncLayoutToServer(clientState.room, team);
   renderSet11(clientState.room);
 }
 
@@ -1820,6 +1917,13 @@ function renderPlayersModal(room) {
   const container = $("players-list-container");
   const players = room.players || [];
 
+  const soldCount = players.filter((p) => p.status === "sold").length;
+  const unsoldCount = players.filter((p) => p.status === "unsold").length;
+  const soldBtn = document.querySelector('[data-filter="sold"]');
+  const unsoldBtn = document.querySelector('[data-filter="unsold"]');
+  if (soldBtn) soldBtn.textContent = `Sold (${soldCount})`;
+  if (unsoldBtn) unsoldBtn.textContent = `Unsold (${unsoldCount})`;
+
   if (clientState.playerFilter === "upcoming") {
     const upcoming = players.filter((p) => {
       if (p.status !== "upcoming") return false;
@@ -1921,14 +2025,15 @@ function renderPlayersModal(room) {
     .join("");
 }
 
+window.toggleSummaryTeamCard = (teamId) => {
+  clientState.summaryOpen[teamId] = !clientState.summaryOpen[teamId];
+  if (clientState.room) renderSummary(clientState.room);
+};
+
 window.setSummaryTeamView = (teamId, mode) => {
   clientState.summaryViews[teamId] = mode;
   clientState.summaryOpen[teamId] = true;
   if (clientState.room) renderSummary(clientState.room);
-};
-
-window.toggleSummaryOpen = (teamId, isOpen) => {
-  clientState.summaryOpen[teamId] = Boolean(isOpen);
 };
 
 function renderSummary(room) {
@@ -1951,7 +2056,6 @@ function renderSummary(room) {
       const mode = clientState.summaryViews[t.id] || "squad";
       const isOpen = Boolean(clientState.summaryOpen[t.id]);
       const osCount = t.squad.filter((p) => p.nationality === "Overseas").length;
-      const xiFilled = t.xiSlots.filter(Boolean).length;
       const ownerTag = t.owner
         ? ` <span class="muted" style="font-size:0.78rem;font-weight:600;">(${t.owner}${t.isBot ? " [BOT]" : ""})</span>`
         : "";
@@ -1961,7 +2065,7 @@ function renderSummary(room) {
         const xiHtml = t.xiSlots
           .map((p, i) => {
             if (!p) return `<div class="list-item"><span class="muted">${i + 1}. Empty Slot</span></div>`;
-            const osIcon = p.nationality === "Overseas" ? ' <span class="badge badge-os">✈ OS</span>' : "";
+            const osIcon = p.nationality === "Overseas" ? ' <span class="badge badge-os">✈️ OS</span>' : "";
             return `
               <div class="list-item">
                 <span><strong>${i + 1}. ${p.name}</strong>${getRoleBadgesHTML(layout, p.key)}${osIcon} <span class="muted">(${p.role})</span></span>
@@ -1994,7 +2098,7 @@ function renderSummary(room) {
               .map(
                 (p) => `
                 <div class="list-item">
-                  <span><strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)} <span class="muted">• ${p.nationality === "Overseas" ? "✈ OS" : "IND"}</span></span>
+                  <span><strong>${p.name}</strong>${getRoleBadgesHTML(layout, p.key)} <span class="muted">• ${p.nationality === "Overseas" ? "✈️ OS" : "IND"}</span></span>
                   <strong class="mono" style="color:var(--gold);">${fmtCr(p.price)}</strong>
                 </div>`
               )
@@ -2004,32 +2108,34 @@ function renderSummary(room) {
           .join("");
       }
 
-      const dropdownLabel =
-        mode === "playing11"
-          ? `View Playing 11 (${xiFilled}/11) & Subs (${t.subSlots.length})`
-          : `View Full Squad (${t.squad.length}/${room.maxSquad})`;
-
       return `
-        <div class="card" style="margin-bottom: 0; border-top: 3px solid ${t.color};">
-          <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+        <div class="card summary-team-card${isOpen ? " open" : ""}" style="border-top: 3px solid ${t.color};">
+          <button type="button" class="summary-team-header" onclick="toggleSummaryTeamCard('${t.id}')">
             <h3 style="margin:0; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               <span class="dot" style="background:${t.color};color:${t.color}"></span>${t.id} — ${t.name}${ownerTag}
             </h3>
-            ${statusHTML(t.online, t.isBot)}
-          </div>
-          <div class="row" style="margin-bottom: 10px;">
-            <button type="button" class="${mode === "squad" ? "btn-primary" : "btn-ghost"} btn-sm" onclick="setSummaryTeamView('${t.id}','squad')">Squad</button>
-            <button type="button" class="${mode === "playing11" ? "btn-primary" : "btn-ghost"} btn-sm" onclick="setSummaryTeamView('${t.id}','playing11')">Playing 11</button>
-          </div>
-          <div class="analytics-grid mono" style="margin-bottom: 8px; text-align:center; background:rgba(5,9,18,0.78); padding:8px; border-radius:10px;">
+            <span class="row" style="flex-shrink:0; gap:6px;">
+              ${statusHTML(t.online, t.isBot)}
+              <span class="summary-team-chevron">▼</span>
+            </span>
+          </button>
+
+          <div class="analytics-grid mono" style="margin-top:8px; margin-bottom: 4px; text-align:center; background:rgba(5,9,18,0.78); padding:8px; border-radius:10px;">
             <div><div class="muted" style="font-size:0.7rem;">Players</div><strong>${t.squad.length}/${room.maxSquad}</strong></div>
             <div><div class="muted" style="font-size:0.7rem;">Overseas</div><strong>${osCount}/${room.maxOverseas}</strong></div>
             <div><div class="muted" style="font-size:0.7rem;">Purse Left</div><strong style="color:var(--gold);">${fmtCr(t.purse)}</strong></div>
           </div>
-          <details class="summary-dropdown" ${isOpen ? "open" : ""} ontoggle="toggleSummaryOpen('${t.id}', this.open)">
-            <summary class="summary-dropdown-summary">${dropdownLabel}</summary>
-            <div class="summary-dropdown-body">${bodyHtml}</div>
-          </details>
+
+          <div class="summary-team-body">
+            <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+              <div class="row">
+                <button type="button" class="${mode === "squad" ? "btn-primary" : "btn-ghost"} btn-sm" onclick="setSummaryTeamView('${t.id}','squad')">Squad</button>
+                <button type="button" class="${mode === "playing11" ? "btn-primary" : "btn-ghost"} btn-sm" onclick="setSummaryTeamView('${t.id}','playing11')">Playing 11</button>
+              </div>
+              <button type="button" class="btn-ghost btn-sm" onclick="copyTeamPlaying11('${t.id}')">Copy 11</button>
+            </div>
+            ${bodyHtml}
+          </div>
         </div>`;
     })
     .join("");

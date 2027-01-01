@@ -192,6 +192,7 @@ function createRoomObject(socketId, cfg = {}) {
     phase: "WAITING",
     isUnsoldRound: false,
     unsoldRoundAvailable: false,
+    unsoldRoundTotal: 0,
     maxSquad,
     maxOverseas,
     maxPurse,
@@ -213,6 +214,7 @@ function createRoomObject(socketId, cfg = {}) {
       initialPurse: maxPurse,
       purse: maxPurse,
       squad: [],
+      set11Layout: null,
     })),
     players,
     drawOrder,
@@ -248,6 +250,12 @@ function broadcastLobby() {
   io.emit("lobby:rooms", publicRoomsSummary());
 }
 
+function getUnsoldPlayersList(room) {
+  return room.players
+    .filter((p) => p.status === "unsold")
+    .sort((a, b) => (Number(b.basePrice) || 0) - (Number(a.basePrice) || 0));
+}
+
 function serializeRoom(room) {
   const unsoldCount = room.players.filter((p) => p.status === "unsold").length;
   return {
@@ -262,6 +270,7 @@ function serializeRoom(room) {
     phase: room.phase,
     isUnsoldRound: room.isUnsoldRound,
     unsoldRoundAvailable: !room.isUnsoldRound && unsoldCount > 0,
+    unsoldRoundTotal: room.unsoldRoundTotal || 0,
     unsoldCount,
     maxSquad: room.maxSquad,
     maxOverseas: room.maxOverseas,
@@ -451,6 +460,16 @@ function startNextLotFromDraw(room, pos) {
     pushActivity(room, "Auction finished!", "system");
     io.to(room.code).emit("room:state", serializeRoom(room));
     broadcastLobby();
+
+    // Prompt host to select unsold players when main round naturally ends
+    if (!room.isUnsoldRound && room.hostSocketId) {
+      const unsoldPlayers = getUnsoldPlayersList(room);
+      if (unsoldPlayers.length > 0) {
+        io.to(room.hostSocketId).emit("auction:unsoldSelectionPrompt", {
+          players: unsoldPlayers,
+        });
+      }
+    }
     return;
   }
 
@@ -484,10 +503,15 @@ function startNextLotFromDraw(room, pos) {
   }, 400);
 }
 
-function startUnsoldRound(room) {
+function startUnsoldRound(room, selectedKeys = null) {
+  const keySet =
+    Array.isArray(selectedKeys) && selectedKeys.length
+      ? new Set(selectedKeys)
+      : null;
+
   const unsoldIndices = room.players
     .map((p, idx) => ({ p, idx }))
-    .filter(({ p }) => p.status === "unsold")
+    .filter(({ p }) => p.status === "unsold" && (!keySet || keySet.has(p.key)))
     .sort((a, b) => (Number(b.p.basePrice) || 0) - (Number(a.p.basePrice) || 0))
     .map(({ p, idx }) => {
       p.status = "upcoming";
@@ -499,13 +523,14 @@ function startUnsoldRound(room) {
 
   clearRoomTimers(room);
   room.isUnsoldRound = true;
+  room.unsoldRoundTotal = unsoldIndices.length;
   room.phase = "LIVE";
   room.drawOrder = unsoldIndices;
   room.drawPos = 0;
   room.bidSeq += 1;
   pushActivity(
     room,
-    `Unsold players auction started! (${unsoldIndices.length} players, highest base price first)`,
+    `Unsold players auction started! (${unsoldIndices.length} selected players, highest base price first)`,
     "system"
   );
   broadcastLobby();
@@ -608,6 +633,21 @@ function restoreHostIfMatching(room, socket, cleanName) {
   return false;
 }
 
+function findExistingTeamSeat(room, token, cleanName) {
+  if (token) {
+    const byToken = room.teams.find((t) => !t.isBot && t.ownerToken === token);
+    if (byToken) return byToken;
+  }
+  if (cleanName) {
+    const lower = cleanName.toLowerCase();
+    const byOfflineName = room.teams.find(
+      (t) => !t.isBot && !t.online && t.owner && t.owner.toLowerCase() === lower
+    );
+    if (byOfflineName) return byOfflineName;
+  }
+  return null;
+}
+
 io.on("connection", (socket) => {
   socket.emit("lobby:rooms", publicRoomsSummary());
   socket.on("ping:check", (sentAt, cb) => cb?.(sentAt));
@@ -638,9 +678,7 @@ io.on("connection", (socket) => {
     const cleanName = String(username || "").trim();
     const token = sessionToken || makeToken();
 
-    const existing = token
-      ? room.teams.find((t) => !t.isBot && t.ownerToken === token)
-      : null;
+    const existing = findExistingTeamSeat(room, token, cleanName);
 
     if (!existing && !cleanName) {
       return socket.emit("room:needUsername", { code: room.code });
@@ -655,6 +693,7 @@ io.on("connection", (socket) => {
 
     if (existing) {
       existing.owner = cleanName || existing.owner;
+      existing.ownerToken = existing.ownerToken || token;
       existing.socketId = socket.id;
       existing.online = true;
       socket.emit("room:joined", { code: room.code, teamId: existing.id, sessionToken: existing.ownerToken });
@@ -679,15 +718,15 @@ io.on("connection", (socket) => {
 
     const cleanName = String(username || "").trim();
     const token = String(sessionToken || "").trim();
-    if (!token) {
+    if (!token && !cleanName) {
       return socket.emit("room:needUsername", { code: room.code });
     }
 
     socket.join(room.code);
     socket.data.roomCode = room.code;
-    socket.data.sessionToken = token;
 
-    const existing = room.teams.find((t) => !t.isBot && t.ownerToken === token);
+    const existing = findExistingTeamSeat(room, token, cleanName);
+    socket.data.sessionToken = existing?.ownerToken || token || makeToken();
     socket.data.username = existing?.owner || cleanName || "Player";
 
     restoreHostIfMatching(room, socket, cleanName);
@@ -695,10 +734,11 @@ io.on("connection", (socket) => {
     if (existing) {
       existing.socketId = socket.id;
       existing.online = true;
+      existing.ownerToken = existing.ownerToken || socket.data.sessionToken;
       if (cleanName) existing.owner = cleanName;
       socket.emit("room:joined", { code: room.code, teamId: existing.id, sessionToken: existing.ownerToken });
     } else {
-      socket.emit("room:joined", { code: room.code, teamId: null, sessionToken: token });
+      socket.emit("room:joined", { code: room.code, teamId: null, sessionToken: socket.data.sessionToken });
     }
 
     socket.emit("host:status", {
@@ -709,6 +749,23 @@ io.on("connection", (socket) => {
 
     io.to(room.code).emit("room:state", serializeRoom(room));
     broadcastLobby();
+  });
+
+  socket.on("set11:sync", (payload = {}) => {
+    const room = rooms.get(socket.data.roomCode);
+    if (!room) return;
+    const team = room.teams.find((t) => t.id === payload.teamId && !t.isBot);
+    if (!team) return;
+    if (team.socketId && team.socketId !== socket.id) return;
+
+    team.set11Layout = {
+      xiKeys: Array.isArray(payload.xiKeys) ? payload.xiKeys.slice(0, 11) : [],
+      subKeys: Array.isArray(payload.subKeys) ? payload.subKeys : [],
+      captainKey: payload.captainKey || null,
+      viceCaptainKey: payload.viceCaptainKey || null,
+      wkKey: payload.wkKey || null,
+    };
+    io.to(room.code).emit("room:state", serializeRoom(room));
   });
 
   socket.on("room:claimHost", () => {
@@ -906,20 +963,40 @@ io.on("connection", (socket) => {
 
     room.phase = "LIVE";
     room.isUnsoldRound = false;
+    room.unsoldRoundTotal = 0;
     pushActivity(room, "Auction started! Players are drawn in strict IPL set order.", "system");
     broadcastLobby();
     startNextLotFromDraw(room, 0);
     cb?.({ ok: true });
   });
 
-  socket.on("auction:startUnsold", (cb) => {
+  socket.on("auction:requestUnsoldList", (cb) => {
     const room = rooms.get(socket.data.roomCode);
     if (!room) return cb?.({ ok: false, error: "Room not found." });
     if (!isSocketHost(room, socket)) {
       return cb?.({ ok: false, error: "Only the host can start the unsold auction." });
     }
+    const players = getUnsoldPlayersList(room);
+    if (!players.length) {
+      return cb?.({ ok: false, error: "No unsold players available." });
+    }
+    cb?.({ ok: true, players });
+  });
+
+  socket.on("auction:startUnsold", (payload = {}, cb) => {
+    const callback = typeof payload === "function" ? payload : cb;
+    const selectedKeys =
+      typeof payload === "object" && Array.isArray(payload?.playerKeys)
+        ? payload.playerKeys
+        : null;
+
+    const room = rooms.get(socket.data.roomCode);
+    if (!room) return callback?.({ ok: false, error: "Room not found." });
+    if (!isSocketHost(room, socket)) {
+      return callback?.({ ok: false, error: "Only the host can start the unsold auction." });
+    }
     if (room.isUnsoldRound) {
-      return cb?.({ ok: false, error: "Unsold auction is already in progress." });
+      return callback?.({ ok: false, error: "Unsold auction is already in progress." });
     }
 
     if (room.phase === "LIVE" && room.currentPlayer && room.currentPlayer.status === "live") {
@@ -928,11 +1005,11 @@ io.on("connection", (socket) => {
       room.currentPlayer.resolvedSeq = room.resolvedCounter;
     }
 
-    const started = startUnsoldRound(room);
+    const started = startUnsoldRound(room, selectedKeys);
     if (!started) {
-      return cb?.({ ok: false, error: "No unsold players available." });
+      return callback?.({ ok: false, error: "No selected unsold players available." });
     }
-    cb?.({ ok: true });
+    callback?.({ ok: true });
   });
 
   socket.on("auction:skipPlayer", () => {

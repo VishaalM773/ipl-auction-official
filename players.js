@@ -44,7 +44,7 @@ const RAW_PLAYERS = [
   { id: 35, set: "BA1", name: "Tilak Varma", country: "India", age: 22, nationality: "IND", role: "Batter", basePrice: 2.0 },
   { id: 36, set: "BA1", name: "Simron hetmyer", country: "West Indies", age: 27, nationality: "Overseas", role: "Batter", basePrice: 2.0 },
   { id: 37, set: "BA1", name: "Harry Brook", country: "England", age: 26, nationality: "Overseas", role: "Batter", basePrice: 2.0 },
-  { id: 38, set: "BA1", name: "Devon Conway", country: "New Zealand", age: 33, nationality: "Overseas", role: "Batter", basePrice: 2.0 },
+  { id: 38, set: "BA1", name: "Devon Conway", country: "New Zealand", age: 33, nationality: "Overseas", role: "Batter", basePrice: 1.5 },
   { id: 39, set: "BA1", name: "Aiden Markram", country: "South Africa", age: 30, nationality: "Overseas", role: "Batter", basePrice: 2.0 },
   { id: 40, set: "BA1", name: "Glenn Phillips", country: "New Zealand", age: 28, nationality: "Overseas", role: "Batter", basePrice: 2.0 },
 
@@ -66,10 +66,10 @@ const RAW_PLAYERS = [
   { id: 52, set: "WK1", name: "Quinton de Kock", country: "South Africa", age: 31, nationality: "Overseas", role: "Wicketkeeper", basePrice: 2.0 },
   { id: 53, set: "WK1", name: "Ishan Kishan", country: "India", age: 26, nationality: "IND", role: "Wicketkeeper", basePrice: 2.0 },
   { id: 54, set: "WK1", name: "Tristan Stubbs", country: "South Africa", age: 24, nationality: "Overseas", role: "Wicketkeeper", basePrice: 2.0 },
-  { id: 55, set: "WK1", name: "Jitesh Sharma", country: "India", age: 31, nationality: "IND", role: "Wicketkeeper", basePrice: 1.0 },
+  { id: 55, set: "WK1", name: "Jitesh Sharma", country: "India", age: 31, nationality: "IND", role: "Wicketkeeper", basePrice: 1.5 },
 
   // FA1
-  { id: 56, set: "FA3", name: "Tushar Deshpande", country: "India", age: 29, nationality: "IND", role: "Bowler", basePrice: 1.0 },
+  { id: 56, set: "FA1", name: "Tushar Deshpande", country: "India", age: 29, nationality: "IND", role: "Bowler", basePrice: 1.5 },
   { id: 57, set: "FA1", name: "Harshit Rana", country: "India", age: 22, nationality: "IND", role: "Bowler", basePrice: 2.0 },
   { id: 58, set: "FA1", name: "Trent Boult", country: "New Zealand", age: 35, nationality: "Overseas", role: "Bowler", basePrice: 2.0 },
   { id: 59, set: "FA1", name: "Josh Hazlewood", country: "Australia", age: 33, nationality: "Overseas", role: "Bowler", basePrice: 2.0 },
@@ -93,7 +93,7 @@ const RAW_PLAYERS = [
 
   // UBA1
   { id: 75, set: "UBA1", name: "Ayush Badoni", country: "India", age: 25, nationality: "IND", role: "Batter", basePrice: 0.4 },
-  { id: 76, set: "UBA1", name: "Nehal Wadhera", country: "India", age: 24, nationality: "IND", role: "Batter", basePrice: 0.4 },
+  { id: 76, set: "UBA1", name: "Nehal Wadhera", country: "India", age: 24, nationality: "IND", role: "Batter", basePrice: 0.6 },
   { id: 77, set: "UBA1", name: "Angkrish Raghuvanshi", country: "India", age: 20, nationality: "IND", role: "Batter", basePrice: 0.4 },
   { id: 78, set: "UBA1", name: "Ayush Mhatre", country: "India", age: 17, nationality: "IND", role: "Batter", basePrice: 1.0 },
   { id: 79, set: "UBA1", name: "Aniket Verma", country: "India", age: 23, nationality: "IND", role: "Batter", basePrice: 0.2 },
@@ -110,7 +110,7 @@ const RAW_PLAYERS = [
 
   // UWK1
   { id: 89, set: "UWK1", name: "Abishek Porel", country: "India", age: 22, nationality: "IND", role: "Wicketkeeper", basePrice: 1.0 },
-  { id: 90, set: "UWK1", name: "Prabhsimran Singh", country: "India", age: 24, nationality: "IND", role: "Wicketkeeper", basePrice: 1.5 },
+  { id: 90, set: "UWK1", name: "Prabhsimran Singh", country: "India", age: 24, nationality: "IND", role: "Wicketkeeper", basePrice: 1.0 },
   { id: 91, set: "UWK1", name: "Urvil Patel", country: "India", age: 26, nationality: "IND", role: "Wicketkeeper", basePrice: 0.4 },
   { id: 92, set: "UWK1", name: "Robin Minz", country: "India", age: 22, nationality: "IND", role: "Wicketkeeper", basePrice: 0.4 },
   { id: 93, set: "UWK1", name: "Kartik Sharma", country: "India", age: 18, nationality: "IND", role: "Wicketkeeper", basePrice: 0.4 },
@@ -143,7 +143,7 @@ const RAW_PLAYERS = [
   { id: 112, set: "AL2", name: "Nitish Rana", country: "India", age: 31, nationality: "IND", role: "All-Rounder", basePrice: 1.5 },
   { id: 113, set: "AL2", name: "Krunal Pandya", country: "India", age: 34, nationality: "IND", role: "All-Rounder", basePrice: 2.0 },
   { id: 114, set: "AL2", name: "Liam Livingstone", country: "England", age: 31, nationality: "Overseas", role: "All-Rounder", basePrice: 2.0 },
-  { id: 115, set: "AL2", name: "Marco Jansen", country: "South Africa", age: 24, nationality: "Overseas", role: "All-Rounder", basePrice: 1.25 },
+  { id: 115, set: "AL2", name: "Marco Jansen", country: "South Africa", age: 24, nationality: "Overseas", role: "All-Rounder", basePrice: 1.5 },
   { id: 116, set: "AL2", name: "Daryl Mitchell", country: "New Zealand", age: 33, nationality: "Overseas", role: "All-Rounder", basePrice: 2.0 },
   { id: 117, set: "AL2", name: "Washington Sundar", country: "India", age: 25, nationality: "IND", role: "All-Rounder", basePrice: 2.0 },
   { id: 118, set: "AL2", name: "Tim David", country: "Australia", age: 29, nationality: "Overseas", role: "All-Rounder", basePrice: 2.0 },
@@ -154,7 +154,7 @@ const RAW_PLAYERS = [
   // WK2
   { id: 122, set: "WK2", name: "Jonny Bairstow", country: "England", age: 35, nationality: "Overseas", role: "Wicketkeeper", basePrice: 2.0 },
   { id: 123, set: "WK2", name: "Rahmanullah Gurbaz", country: "Afghanistan", age: 23, nationality: "Overseas", role: "Wicketkeeper", basePrice: 2.0 },
-  { id: 124, set: "WK2", name: "Dhruv Jurel", country: "India", age: 23, nationality: "IND", role: "Wicketkeeper", basePrice: 1.0 },
+  { id: 124, set: "WK2", name: "Dhruv Jurel", country: "India", age: 23, nationality: "IND", role: "Wicketkeeper", basePrice: 1.5 },
   { id: 125, set: "WK2", name: "Josh Inglis", country: "Australia", age: 30, nationality: "Overseas", role: "Wicketkeeper", basePrice: 2.0 },
   { id: 126, set: "WK2", name: "Ryan Rickelton", country: "South Africa", age: 28, nationality: "Overseas", role: "Wicketkeeper", basePrice: 1.0 },
   { id: 127, set: "WK2", name: "Donovan Ferreira", country: "South Africa", age: 26, nationality: "Overseas", role: "Wicketkeeper", basePrice: 1.0 },
@@ -176,7 +176,7 @@ const RAW_PLAYERS = [
 
   // SP2
   { id: 141, set: "SP2", name: "Allah Ghazanfar", country: "Afghanistan", age: 19, nationality: "Overseas", role: "Bowler", basePrice: 0.4 },
-  { id: 142, set: "SP2", name: "Akeal Hosein", country: "West Indies", age: 31, nationality: "Overseas", role: "Bowler", basePrice: 1.5 },
+  { id: 142, set: "SP2", name: "Akeal Hosein", country: "West Indies", age: 31, nationality: "Overseas", role: "Bowler", basePrice: 1.25 },
   { id: 143, set: "SP2", name: "Keshav Maharaj", country: "South Africa", age: 34, nationality: "Overseas", role: "Bowler", basePrice: 0.4 },
   { id: 144, set: "SP2", name: "Mujeeb Ur Rahman", country: "Afghanistan", age: 24, nationality: "Overseas", role: "Bowler", basePrice: 1.5 },
   { id: 145, set: "SP2", name: "Adil Rashid", country: "England", age: 37, nationality: "Overseas", role: "Bowler", basePrice: 1.5 },
@@ -192,9 +192,9 @@ const RAW_PLAYERS = [
   // UAL2
   { id: 152, set: "UAL2", name: "Harpreet Brar", country: "India", age: 29, nationality: "IND", role: "All-Rounder", basePrice: 0.4 },
   { id: 153, set: "UAL2", name: "Abdul Samad", country: "India", age: 23, nationality: "IND", role: "All-Rounder", basePrice: 0.4 },
-  { id: 154, set: "UAL2", name: "Priyansh Arya", country: "India", age: 23, nationality: "IND", role: "All-Rounder", basePrice: 1.5 },
+  { id: 154, set: "UAL2", name: "Priyansh Arya", country: "India", age: 23, nationality: "IND", role: "All-Rounder", basePrice: 1.0 },
   { id: 155, set: "UAL2", name: "Vipraj Nigam", country: "India", age: 20, nationality: "IND", role: "All-Rounder", basePrice: 0.4 },
-  { id: 156, set: "UAL2", name: "Anshul Kamboj", country: "India", age: 24, nationality: "IND", role: "All-Rounder", basePrice: 1.5 },
+  { id: 156, set: "UAL2", name: "Anshul Kamboj", country: "India", age: 24, nationality: "IND", role: "All-Rounder", basePrice: 1.0 },
   { id: 157, set: "UAL2", name: "Anukul Roy", country: "India", age: 26, nationality: "IND", role: "All-Rounder", basePrice: 0.4 },
   { id: 158, set: "UAL2", name: "Swapnil Singh", country: "India", age: 34, nationality: "IND", role: "All-Rounder", basePrice: 0.2 },
   { id: 159, set: "UAL2", name: "Duan Jansen", country: "South Africa", age: 24, nationality: "Overseas", role: "All-Rounder", basePrice: 0.2 },
@@ -206,7 +206,7 @@ const RAW_PLAYERS = [
   { id: 164, set: "UWK2", name: "Tejasvi Dahiya", country: "India", age: 22, nationality: "IND", role: "Wicketkeeper", basePrice: 0.2 },
 
   // UFA2
-  { id: 165, set: "UFA2", name: "Prince Yadav", country: "India", age: 23, nationality: "IND", role: "Bowler", basePrice: 1.5 },
+  { id: 165, set: "UFA2", name: "Prince Yadav", country: "India", age: 23, nationality: "IND", role: "Bowler", basePrice: 1.0 },
   { id: 166, set: "UFA2", name: "Simarjeet Singh", country: "India", age: 27, nationality: "IND", role: "Bowler", basePrice: 0.2 },
   { id: 167, set: "UFA2", name: "Vyshak Vijaykumar", country: "India", age: 28, nationality: "IND", role: "Bowler", basePrice: 0.2 },
   { id: 168, set: "UFA2", name: "Gurnoor Singh Brar", country: "India", age: 24, nationality: "IND", role: "Bowler", basePrice: 0.4 },
@@ -227,7 +227,7 @@ const RAW_PLAYERS = [
   { id: 179, set: "BA3", name: "Ajinkya Rahane", country: "India", age: 36, nationality: "IND", role: "Batter", basePrice: 1.5 },
   { id: 180, set: "BA3", name: "Prithvi Shaw", country: "India", age: 25, nationality: "IND", role: "Batter", basePrice: 0.4 },
   { id: 181, set: "BA3", name: "Manish Pandey", country: "India", age: 35, nationality: "IND", role: "Batter", basePrice: 1.0 },
-  { id: 182, set: "BA3", name: "James Vince", country: "England", age: 34, nationality: "Overseas", role: "Batter", basePrice: 2.0 },
+  { id: 182, set: "BA3", name: "James Vince", country: "England", age: 34, nationality: "Overseas", role: "Batter", basePrice: 1.5 },
 
   // AL3
   { id: 183, set: "AL3", name: "Corbin Bosch", country: "South Africa", age: 30, nationality: "Overseas", role: "All-Rounder", basePrice: 0.8 },
@@ -324,7 +324,7 @@ const RAW_PLAYERS = [
   { id: 252, set: "WK4", name: "Andre Fletcher", country: "West Indies", age: 37, nationality: "Overseas", role: "Wicketkeeper", basePrice: 0.6 },
 
   // FA4
-  { id: 253, set: "FA4", name: "Umesh Yadav", country: "India", age: 37, nationality: "IND", role: "Bowler", basePrice: 2.0 },
+  { id: 253, set: "FA4", name: "Umesh Yadav", country: "India", age: 37, nationality: "IND", role: "Bowler", basePrice: 1.25 },
   { id: 254, set: "FA4", name: "Jaydev Unadkat", country: "India", age: 33, nationality: "IND", role: "Bowler", basePrice: 1.0 },
   { id: 255, set: "FA4", name: "Richard Gleeson", country: "England", age: 37, nationality: "Overseas", role: "Bowler", basePrice: 0.4 },
   { id: 256, set: "FA4", name: "Kuldeep Sen", country: "India", age: 28, nationality: "IND", role: "Bowler", basePrice: 0.6 },
@@ -359,17 +359,17 @@ const RAW_PLAYERS = [
   { id: 272, set: "UFA4", name: "Divesh Sharma", country: "India", age: 24, nationality: "IND", role: "Bowler", basePrice: 0.2 },
 
   // BA5
-  { id: 273, set: "BA5", name: "Rassie van der Dussen", country: "South Africa", age: 36, nationality: "Overseas", role: "Batter", basePrice: 2.0 },
+  { id: 273, set: "BA5", name: "Rassie van der Dussen", country: "South Africa", age: 36, nationality: "Overseas", role: "Batter", basePrice: 1.5 },
   { id: 274, set: "BA5", name: "Ibrahim Zadran", country: "Afghanistan", age: 24, nationality: "Overseas", role: "Batter", basePrice: 1.0 },
 
   // AL5
-  { id: 275, set: "AL3", name: "Kyle Mayers", country: "West Indies", age: 32, nationality: "Overseas", role: "All-Rounder", basePrice: 1.5 },
+  { id: 275, set: "AL5", name: "Kyle Mayers", country: "West Indies", age: 32, nationality: "Overseas", role: "All-Rounder", basePrice: 1.5 },
   { id: 276, set: "AL5", name: "Deepak Hooda", country: "India", age: 29, nationality: "IND", role: "All-Rounder", basePrice: 0.8 },
   { id: 277, set: "AL5", name: "Mohammad Nabi", country: "Afghanistan", age: 40, nationality: "Overseas", role: "All-Rounder", basePrice: 1.5 },
   { id: 278, set: "AL5", name: "Jayant Yadav", country: "India", age: 34, nationality: "IND", role: "All-Rounder", basePrice: 0.6 },
   { id: 279, set: "AL5", name: "Dan Lawrence", country: "England", age: 27, nationality: "Overseas", role: "All-Rounder", basePrice: 1.0 },
-  { id: 280, set: "AL8", name: "Zak Foulkes", country: "New Zealand", age: 22, nationality: "Overseas", role: "All-Rounder", basePrice: 0.4 },
-  { id: 281, set: "AL8", name: "Mehidy Hasan Miraz", country: "Bangladesh", age: 27, nationality: "Overseas", role: "All-Rounder", basePrice: 1.0 },
+  { id: 280, set: "AL5", name: "Zak Foulkes", country: "New Zealand", age: 22, nationality: "Overseas", role: "All-Rounder", basePrice: 0.4 },
+  { id: 281, set: "AL5", name: "Mehidy Hasan Miraz", country: "Bangladesh", age: 27, nationality: "Overseas", role: "All-Rounder", basePrice: 1.0 },
 
   // FA5
   { id: 282, set: "FA5", name: "Ottneil Baartman", country: "South Africa", age: 31, nationality: "Overseas", role: "Bowler", basePrice: 1.0 },

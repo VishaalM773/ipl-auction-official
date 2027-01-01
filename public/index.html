@@ -219,7 +219,7 @@
 
         <div id="tab-squads" class="tab-panel">
           <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
-            <span class="muted">Tap any franchise to expand or collapse its squad.</span>
+            <span class="muted">Tap any franchise to view their squad.</span>
             <span class="badge badge-sold mono" id="squads-online-count">Online 0/10 Teams</span>
           </div>
           <div class="teams-grid" id="auction-teams-grid"></div>
@@ -255,7 +255,7 @@
             </div>
           </div>
           <p class="muted" style="margin-bottom: 10px;">
-            Drag or tap players to arrange slots 1–11 and Substitutes; assign <strong>C</strong>, <strong>VC</strong>, and <strong>WK</strong>.
+            Hold & Drag or tap players to arrange slots 1–11 and Substitutes; assign <strong>C</strong>, <strong>VC</strong>, and <strong>WK</strong>.
           </p>
           <div id="set11-container"></div>
         </div>
@@ -331,7 +331,7 @@
         <div class="row" style="justify-content: space-between;">
           <div>
             <h1>Auction Ended — Final Squads</h1>
-            <p class="muted">Complete summary for all 10 official IPL teams.</p>
+            <p class="muted">Click any team header to expand or collapse its Squad and Playing 11.</p>
           </div>
           <div class="row">
             <button class="btn-primary hidden" id="btn-summary-start-unsold" type="button">Start Unsold Auction</button>
@@ -364,8 +364,8 @@
       </div>
       <div class="sub-filters">
         <button class="btn-primary btn-sm" data-filter="upcoming" type="button">Upcoming</button>
-        <button class="btn-ghost btn-sm" data-filter="sold" type="button">Sold</button>
-        <button class="btn-ghost btn-sm" data-filter="unsold" type="button">Unsold</button>
+        <button class="btn-ghost btn-sm" data-filter="sold" type="button">Sold (0)</button>
+        <button class="btn-ghost btn-sm" data-filter="unsold" type="button">Unsold (0)</button>
         <button class="btn-ghost btn-sm" data-filter="top" type="button">Top Picks</button>
       </div>
       <div id="players-list-container"></div>
@@ -390,6 +390,26 @@
       <div class="row" style="justify-content: flex-end;">
         <button class="btn-ghost" id="btn-cancel-skip" type="button">Cancel</button>
         <button class="btn-warning" id="btn-confirm-skip" type="button">Yes, Skip</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-unsold-select" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <div>
+          <h2 style="margin: 0;">Select Unsold Players</h2>
+          <p id="unsold-select-count" class="muted" style="margin-top: 2px;">0 / 0 selected</p>
+        </div>
+        <div class="row">
+          <button class="btn-ghost btn-sm" id="btn-unsold-select-all" type="button">Select All</button>
+          <button class="btn-ghost btn-sm" id="btn-unsold-clear-all" type="button">Clear</button>
+        </div>
+      </div>
+      <div id="unsold-select-list" style="max-height: 52vh; overflow-y: auto; margin-bottom: 12px;"></div>
+      <div class="row" style="justify-content: flex-end;">
+        <button class="btn-ghost" id="btn-cancel-unsold-select" type="button">Close</button>
+        <button class="btn-primary" id="btn-confirm-unsold-select" type="button">Start Unsold Auction</button>
       </div>
     </div>
   </div>
